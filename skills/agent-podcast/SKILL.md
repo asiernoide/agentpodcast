@@ -28,11 +28,16 @@ A local-first newsroom for one person. The engine collects feeds, scores and sel
 
 - Python 3.10+ and `ffmpeg`/`ffprobe` on PATH.
 - The engine's dependencies are declared inline: `feedparser`, `PyYAML`, `edge-tts`.
-- `uv` is the easiest way to run it. If `uv` is missing, create a venv and install those three packages.
+- `uv` is the easiest way to run it. If `uv` is missing, create a venv and use its interpreter instead of `uv run`:
+
+```bash
+python3 -m venv ~/.local/share/agentpodcast/venv
+~/.local/share/agentpodcast/venv/bin/pip install feedparser pyyaml edge-tts
+```
 
 ## Locate the engine
 
-The scripts ship next to this SKILL.md. Call `skill_view` for this skill and use the `skill_dir` it returns as `SKILL_DIR`:
+The scripts ship next to this SKILL.md. If your runtime exposes the skill directory (in Hermes, `skill_view` returns `skill_dir`), use it as `SKILL_DIR`. Otherwise use the path where the repository was cloned.
 
 ```bash
 SKILL_DIR="<skill_dir from skill_view>"
