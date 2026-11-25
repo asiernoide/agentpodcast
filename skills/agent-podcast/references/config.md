@@ -7,7 +7,7 @@ Two files, both YAML, both editable by hand:
 <show>/config/sources.yaml    what it follows
 ```
 
-Anything missing gets a sensible default. Unknown keys are ignored. If a value has the wrong type, `doctor` stops with the file and the key.
+Anything missing gets the default below. A value of the wrong type stops every command with the key that is wrong. A key the engine does not know is ignored, and `doctor` lists it so a typo does not go unnoticed.
 
 ## show.yaml
 
@@ -19,9 +19,9 @@ Schema version. Keep it at `1`.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `title` | string | required | Shown in the ID3 album/title and in the dossier. |
+| `title` | string | required | Album and title in the ID3 tags, and the heading of the dossier. |
 | `language` | string | `en` | Language of everything the agent writes. A BCP-47 tag or a plain name. |
-| `timezone` | string | `UTC` | Informational; used by you when scheduling. |
+| `timezone` | string | `UTC` | A note for the agent when it sets the schedule. The engine names editions after the date on the machine's own clock. |
 | `target_words` | integer | `1500` | Target length of the script. About 150 words per minute. |
 | `style` | string | empty | Free-form editorial brief. The best place to define tone, pacing and what to avoid. |
 
@@ -31,22 +31,22 @@ Schema version. Keep it at `1`.
 |---|---|---|---|
 | `window_hours` | number | `36` | A story older than this is not eligible. |
 | `half_life_hours` | number | `18` | Hours until a story's freshness score halves. |
-| `target_stories` | integer | `8` | How many stories the selector tries to include. |
-| `max_per_source` | integer | `2` | Maximum slots for one feed. |
+| `target_stories` | integer | `8` | Maximum stories in the dossier. |
+| `max_per_source` | integer | `2` | Maximum stories from one feed. |
 
 ### `hosts`
 
-One to three hosts. Each one needs:
+One to three hosts. Each one has:
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `name` | one word | required | Becomes the script label (`ANA:`). Letters, digits, `-` and `_` only. |
-| `voice` | string | required | Provider voice id. For Edge, a `ShortName` such as `en-GB-SoniaNeural`. |
-| `rate` | string | `+0%` | Edge rate, e.g. `-5%` or `+8%`. |
-| `pitch` | string | `+0Hz` | Edge pitch, e.g. `-12Hz`. |
+| `voice` | string | required | Provider voice: an Edge `ShortName` such as `en-GB-SoniaNeural`, an OpenAI or Gemini voice name, an ElevenLabs voice ID, or whatever your `command` expects. |
+| `rate` | string | `+0%` | Speaking rate, e.g. `-5%` or `+8%`. Edge uses it directly; OpenAI and ElevenLabs get it as speed. |
+| `pitch` | string | `+0Hz` | Edge only, e.g. `-12Hz`. |
 | `brief` | string | empty | One line of character notes for the writer. |
 
-A single host is valid; delete the second block. Validation drops the alternation check when there is only one.
+A single host is valid: delete the second block. With one host, `check` does not warn about lines in a row.
 
 ### `topics`
 
@@ -55,12 +55,12 @@ A mapping. Every feed points at one topic.
 ```yaml
 topics:
   ai:
-    weight: 1.2        # ordering and score multiplier
+    weight: 1.2        # score multiplier
     quota: 3           # maximum stories from this topic per edition
     keywords: ["model", "agent", "inference"]   # score boost when present
 ```
 
-A story whose topic is not declared can still be collected, but it gets a low weight and the default quota. Declare every topic you use.
+A feed whose topic is not declared still works, but its stories get weight `0.5` and no quota, and `doctor` warns about it. Declare every topic you use.
 
 ### `scoring`
 
@@ -68,35 +68,37 @@ A story whose topic is not declared can still be collected, but it gets a low we
 |---|---|---|
 | `impact_words` | empty | Words that raise a story's score (crisis, launch, layoffs...). |
 | `impact_step` / `impact_cap` | `0.25` / `1.8` | Boost per hit, and its ceiling. |
-| `interest_step` / `interest_cap` | `0.3` / `2.2` | Boost per keyword, and its ceiling. |
+| `interest_step` / `interest_cap` | `0.3` / `2.2` | Boost per topic keyword, and its ceiling. |
 | `corroboration_step` / `corroboration_cap` | `0.15` / `1.45` | Boost when several feeds carry the same story. |
 | `penalties` | empty | List of `{words: [...], factor: 0.2}`. Factors multiply. |
 | `vetoes` | empty | Words that drop a story entirely. |
-| `undated_penalty` | `0.5` | Score multiplier for items with no date. |
-| `families` | empty | `{name, words, max}`: cap how many stories about one event enter an edition. |
+| `undated_penalty` | `0.5` | Used instead of freshness for items with no date. |
+| `families` | empty | `{name, words, max}`: cap how many stories about one subject enter an edition (`max` defaults to 1). |
 
-Scoring is deterministic: `source weight × topic weight × freshness × keyword boost × impact boost × penalties`, then a corroboration boost when the same story appears in several feeds. The code is in `scripts/core.py`.
+Every word list (`keywords`, `impact_words`, `penalties`, `vetoes`, `families` and a feed's `exclude`) matches whole words in the title and summary, ignoring case and accents. Phrases work too: `"how to"`.
+
+### How stories are scored and selected
+
+1. **Score each item:** `source weight × topic weight × freshness × keyword boost × impact boost × penalties`. Freshness is `0.5 ^ (age / half_life_hours)`.
+2. **Cluster.** Items from different feeds with similar titles become one story, and the story's score gets the corroboration boost.
+3. **Select, best first.** A story is skipped if taking it would exceed `max_per_source`, its topic's `quota` or its family's `max`. Selection stops at `target_stories`.
+
+The same config, feeds and clock always give the same selection. `collect --show-all` prints what was dropped. The code is in `scripts/core.py`.
 
 ### `audio`
 
 | Key | Default | Meaning |
 |---|---|---|
-| `provider` | `edge` | `edge` (free, no key) or `command`. |
-| `command` | empty | For `command`: an argv list with `{text}`, `{voice}` and `{out}`. |
+| `provider` | `edge` | `edge`, `openai`, `elevenlabs`, `gemini` or `command`. |
+| `model` | per provider | Model name for the hosted providers (see below). |
+| `api_key_env` | per provider | Name of the environment variable that holds the key. |
+| `base_url` | per provider | API endpoint. Point `openai` at any compatible server. |
+| `voice_settings` | empty | ElevenLabs only: passed through as its `voice_settings` object. |
+| `command` | empty | For `command`: an argv list with `{voice}`, `{out}` and optionally `{text}`. |
 | `line_pause_ms` | `420` | Silence between two lines. |
 | `block_pause_ms` | `1000` | Silence between two blocks. |
 | `loudness` | `-16` | Integrated loudness target in LUFS. |
-| `replacements` | empty | Text substitutions applied before synthesis. |
-
-Example of a local provider:
-
-```yaml
-audio:
-  provider: command
-  command: ["say", "-v", "{voice}", "-o", "{out}", "{text}"]
-```
-
-The command must write audio to `{out}`. ffmpeg converts it afterwards, so AIFF, WAV or MP3 all work.
+| `replacements` | empty | Text substitutions applied before synthesis, for names a voice mispronounces. |
 
 ### TTS providers
 
@@ -106,27 +108,52 @@ The command must write audio to `{out}`. ffmpeg converts it afterwards, so AIFF,
 | `openai` | `OPENAI_API_KEY` | `alloy`, `nova`, `onyx`, `shimmer`... | `gpt-4o-mini-tts` |
 | `elevenlabs` | `ELEVENLABS_API_KEY` | voice ID from the ElevenLabs dashboard | `eleven_multilingual_v2` |
 | `gemini` | `GEMINI_API_KEY` | `Kore`, `Puck`, `Charon`... | `gemini-3.8-flash-tts` |
-| `command` | none | any string passed as `{voice}` | n/a |
+| `command` | none | any string, passed as `{voice}` | n/a |
 
 Keys are read from the environment at synthesis time. Never put one in `show.yaml`; `doctor` only checks that the variable exists.
 
 - `model` overrides the provider default. Model names change; if one is retired, set the new one here.
 - `api_key_env` points at a different variable name, for example `MY_OPENAI_KEY`.
-- `base_url` also lets an OpenAI-compatible server work: `provider: openai` with `base_url: http://localhost:8000/v1`.
-- `voice_settings` is passed through to ElevenLabs as its `voice_settings` object (`stability`, `similarity_boost`, `style`, `speed`).
-- `rate` maps to OpenAI's `speed` and ElevenLabs' `speed` (clamped to each provider's range). `pitch` is Edge only.
-- `voices --locale` lists Edge voices. For the other providers, copy the voice name or ID from their dashboard.
+- `rate` maps to OpenAI's and ElevenLabs' speed (clamped to each provider's range). Gemini has no speed control. `pitch` is Edge only.
+- `voices --locale` lists Edge voices. For the other providers, copy the voice name or ID from their documentation or dashboard.
 
-A Gemini provider example:
+A Gemini example:
 
 ```yaml
 audio:
   provider: gemini
-  model: gemini-3.8-flash-tts
   # GEMINI_API_KEY must be set in the environment
 ```
 
-Gemini returns WAV or raw PCM depending on the requested format; the engine writes a WAV either way and lets ffmpeg handle the rest.
+A local server that speaks the OpenAI API:
+
+```yaml
+audio:
+  provider: openai
+  base_url: http://localhost:8000/v1
+  model: <the model name your server expects>
+  api_key_env: LOCAL_TTS_KEY   # set it to any value if the server ignores keys
+```
+
+### Local engines with `command`
+
+The command must write audio to `{out}`. ffmpeg converts whatever it writes, so WAV, AIFF or MP3 all work. If the template has no `{text}` placeholder, the line is sent on standard input instead, for engines that read from it.
+
+Linux, with `espeak-ng` (voices like `en-gb` or `es`):
+
+```yaml
+audio:
+  provider: command
+  command: ["espeak-ng", "-v", "{voice}", "-w", "{out}", "{text}"]
+```
+
+macOS, with `say` (voices from `say -v '?'`):
+
+```yaml
+audio:
+  provider: command
+  command: ["say", "-v", "{voice}", "--file-format=WAVE", "--data-format=LEI16@24000", "-o", "{out}", "{text}"]
+```
 
 ## sources.yaml
 
@@ -146,7 +173,7 @@ sources:
     url_exclude: ["/deals/"]
 ```
 
-Only `id`, `url` and `topic` are required. `id` must be unique. `exclude` drops an item when the word appears in its title or summary; `url_exclude` drops it when the URL contains the fragment.
+`id`, `url` and `topic` are required; `id` must be unique and `topic` should be declared in `show.yaml`. `name` defaults to the id. `exclude` drops an item when one of its words appears in the title or summary (whole words, like the scoring lists). `url_exclude` drops it when the URL contains the fragment.
 
 ### `projects`
 
@@ -160,10 +187,9 @@ projects:
     topic: tech
     weight: 0.8
     stable_only: true
-    max_age_days: 45
 ```
 
-`stable_only: true` skips release titles containing alpha, beta, rc, nightly or snapshot. `max_age_days` is capped by the edition window.
+`repo` and `topic` are required. `stable_only: true` (the default) skips release titles containing pre-release, alpha, beta, rc, nightly or snapshot. Releases follow the edition window like any feed; `max_age_days` can only make it shorter for one project.
 
 ## Adding feeds from an OPML file
 

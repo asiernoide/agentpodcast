@@ -38,8 +38,6 @@ def test_show_defaults_are_filled():
 
 
 def test_show_rejects_multiword_host_names():
-    data = core.validate_show.__globals__  # keep flake quiet
-    assert data is not None
     with pytest.raises(core.ConfigError, match="one word"):
         core.validate_show(
             {
@@ -85,8 +83,30 @@ def test_canonical_url_removes_tracking_and_trailing_slash():
 
 def test_tokens_handle_scripts_without_spaces():
     result = core.tokens("人工智能模型发布")
-    assert result
-    assert all(len(token) <= 2 for token in result if len(token) > 1) or result
+    assert {"人工", "智能", "模型", "发布"} <= result
+
+
+def test_sources_require_topic():
+    with pytest.raises(core.ConfigError, match="topic"):
+        core.validate_sources({"sources": [{"id": "x", "url": "https://a"}]})
+
+
+def test_unknown_keys_are_reported():
+    found = core.unknown_keys(
+        {"show": {"title": "T", "tittle": "x"}, "hosts": [{"name": "A", "voice": "v", "pich": "1"}]},
+        {"sources": [{"id": "x", "url": "u", "topic": "t", "wieght": 2}], "extra": 1},
+    )
+    assert found == [
+        "show.yaml: `hosts.pich`",
+        "show.yaml: `show.tittle`",
+        "sources.yaml: `extra`",
+        "sources.yaml: `sources.wieght`",
+    ]
+
+
+def test_replacements_must_be_a_mapping():
+    with pytest.raises(core.ConfigError, match="replacements"):
+        make_show(audio={"provider": "edge", "replacements": ["API"]})
 
 
 def test_matches_is_accent_insensitive():
@@ -117,6 +137,12 @@ def test_parse_feed_applies_window_and_excludes():
     }
     items = core.parse_feed(raw, source, datetime.now(timezone.utc), 36)
     assert [entry["title"] for entry in items] == ["AI model released"]
+
+
+def test_exclude_matches_whole_words():
+    raw = rss([("Apple made a new phone", "https://example.com/a", 1, "Hardware")])
+    source = {"id": "s1", "name": "S", "exclude": ["ad"]}
+    assert len(core.parse_feed(raw, source, datetime.now(timezone.utc), 36)) == 1
 
 
 def test_parse_feed_rejects_garbage():
@@ -174,6 +200,28 @@ def test_selection_respects_source_cap():
     selected = core.select_stories(clusters, show)
     assert len(selected) == 2
     assert sum(1 for story in selected if story["source_name"] == "Feed") == 1
+
+
+def test_selection_never_exceeds_target():
+    show = make_show(
+        edition={"target_stories": 3, "max_per_source": 10},
+        topics={"news": {"weight": 1.0, "quota": 5}, "tech": {"weight": 0.8, "quota": 5}},
+    )
+    clusters = [
+        {"title": f"T{i}", "summary": "", "topic": topic, "source_name": f"S{i}", "score": 10.0 - i, "sources": []}
+        for i, topic in enumerate(["news"] * 5 + ["tech"] * 5)
+    ]
+    selected = core.select_stories(clusters, show)
+    assert [story["title"] for story in selected] == ["T0", "T1", "T2"]
+
+
+def test_source_cap_counts_feeds_by_id():
+    show = make_show(edition={"target_stories": 3, "max_per_source": 1})
+    clusters = [
+        {"title": "A", "summary": "", "topic": "news", "source_id": "a", "source_name": "Same", "score": 2.0},
+        {"title": "B", "summary": "", "topic": "news", "source_id": "b", "source_name": "Same", "score": 1.0},
+    ]
+    assert len(core.select_stories(clusters, show)) == 2
 
 
 def test_selection_respects_topic_quota():
@@ -243,6 +291,11 @@ def test_missing_sources_line_is_an_error():
     assert any("Sources" in error for error in report["errors"])
 
 
+def test_script_without_blocks_is_an_error():
+    report = core.validate_script(script("ANA: Hello.\n"), make_show(), sources_map())
+    assert any("no blocks" in error for error in report["errors"])
+
+
 def test_unknown_source_id_is_an_error():
     show = make_show()
     text = script("## 01 · Hello\nANA: Welcome.\nBO: Thanks.\n[Sources: 9]\n")
@@ -274,6 +327,43 @@ def test_ungrounded_figure_is_a_warning_and_strict_fails():
     assert any("42%" in warning for warning in report["warnings"])
     strict = core.validate_script(text, show, sources_map("The market grew 10%."), strict=True)
     assert strict["ok"] is False
+
+
+def test_three_lines_in_a_row_is_a_warning():
+    show = make_show()
+    text = script("## 01 · Hello\nANA: One.\nANA: Two.\nANA: Three.\nBO: Four.\n[Sources: -]\n")
+    report = core.validate_script(text, show, sources_map())
+    assert any("in a row" in warning for warning in report["warnings"])
+    two = script("## 01 · Hello\nANA: One.\nANA: Two.\nBO: Three.\n[Sources: -]\n")
+    assert not any("in a row" in w for w in core.validate_script(two, show, sources_map())["warnings"])
+
+
+def test_single_host_has_no_alternation_check():
+    show = make_show(hosts=[{"name": "Ana", "voice": "v"}])
+    text = script("## 01 · Solo\nANA: One.\nANA: Two.\nANA: Three.\nANA: Four.\n[Sources: -]\n")
+    report = core.validate_script(text, show, sources_map())
+    assert not any("in a row" in warning for warning in report["warnings"])
+
+
+def test_figure_inside_another_number_is_not_support():
+    show = make_show()
+    text = script("## 01 · Hello\nANA: It grew 10% this year.\nBO: Wow.\n[Sources: 1]\n")
+    report = core.validate_script(text, show, sources_map("Founded in 2010, it grew 10.5 times."))
+    assert any("10%" in warning for warning in report["warnings"])
+
+
+def test_spaced_m_is_not_million():
+    assert core.extract_figures("The wall is 25 m wide") == [("25", None)]
+    assert core.extract_figures("It raised $25m") == [("25", "m")]
+
+
+def test_script_edition_falls_back_to_its_folder(tmp_path):
+    data = tmp_path / "data"
+    (data / "2026-11-24").mkdir(parents=True)
+    (data / "2026-11-24" / "selected.json").write_text("{}", encoding="utf-8")
+    assert core.script_edition({"edition": "2026-11-20"}, data / "x.md", data) == "2026-11-20"
+    assert core.script_edition({}, data / "2026-11-24" / "script.md", data) == "2026-11-24"
+    assert core.script_edition({}, tmp_path / "script.md", data) is None
 
 
 def test_grounded_figure_passes():
@@ -341,6 +431,36 @@ def test_init_update_leaves_config_untouched(tmp_path):
     assert config.read_text(encoding="utf-8") == "# custom\n"
 
 
+def test_init_refuses_to_run_from_the_show_copy(tmp_path, monkeypatch):
+    target = tmp_path / "show"
+    agentpodcast.command_init(argparse.Namespace(home=str(target), force=False))
+    monkeypatch.setattr(agentpodcast, "__file__", str(target / "scripts" / "agentpodcast.py"))
+    with pytest.raises(core.ConfigError, match="skill directory"):
+        agentpodcast.command_init(argparse.Namespace(home=str(target), force=False, update=True))
+
+
+def test_check_uses_the_edition_of_the_script(home, capsys):
+    older = home / "data" / "2026-11-24"
+    older.mkdir()
+    (older / "selected.json").write_text(
+        json.dumps({"selected": [{"title": "a", "summary": "", "url": "u"}, {"title": "b", "summary": "", "url": "v"}]}),
+        encoding="utf-8",
+    )
+    path = older / "script.md"
+    path.write_text(
+        script("## 01 · Hi\nANA: One.\nBO: Two.\n[Sources: 2]\n", edition="2026-11-24"), encoding="utf-8"
+    )
+    code = agentpodcast.main(["check", str(path), "--home", str(home)])
+    assert code == 0, capsys.readouterr().out
+
+
+def test_bad_frontmatter_is_a_clean_error(home, capsys):
+    path = home / "bad.md"
+    path.write_text("---\n: [bad\n---\n", encoding="utf-8")
+    assert agentpodcast.main(["check", str(path), "--home", str(home)]) == 2
+    assert "frontmatter" in capsys.readouterr().err
+
+
 @needs_ffmpeg()
 def test_render_builds_an_mp3(home):
     show = core.load_show(home)
@@ -353,3 +473,28 @@ def test_render_builds_an_mp3(home):
     assert result["duration"] > 0
     assert core.load_ledger(home) == {"2026-11-25": 1}
     assert Path(result["sources"]).exists()
+
+
+@needs_ffmpeg()
+def test_second_render_reuses_cached_lines(home):
+    show = core.load_show(home)
+    script_path = home / "data" / "2026-11-25" / "script.md"
+    script_path.write_text(
+        script("## 01 · Hello\nANA: Welcome.\nBO: Thanks.\n[Sources: 1]\n"), encoding="utf-8"
+    )
+    assert audio.render(home, show, script_path)["reused"] == 0
+    assert audio.render(home, show, script_path)["reused"] == 2
+    assert core.load_ledger(home) == {"2026-11-25": 1}
+
+
+def test_command_provider_uses_stdin_without_text_placeholder(tmp_path):
+    out = tmp_path / "out.wav"
+    audio.synth_command("hello {voice}", "v1", out, ["sh", "-c", 'cat > "$0"', "{out}"])
+    assert out.read_text() == "hello {voice}"
+
+
+def test_skill_version_matches_the_engine():
+    skill = (Path(__file__).resolve().parents[1] / "skills" / "agent-podcast" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert f"\nversion: {core.VERSION}\n" in skill

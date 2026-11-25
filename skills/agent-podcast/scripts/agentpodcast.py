@@ -5,13 +5,15 @@
 # ///
 """Agent Podcast: feeds in, episode out.
 
-Usage:
-    uv run agentpodcast.py init --home ~/Podcasts/my-show
-    uv run agentpodcast.py doctor --home ~/Podcasts/my-show
-    uv run agentpodcast.py collect --home ~/Podcasts/my-show
-    uv run agentpodcast.py brief --home ~/Podcasts/my-show
-    uv run agentpodcast.py check script.md --home ~/Podcasts/my-show
-    uv run agentpodcast.py render script.md --home ~/Podcasts/my-show
+Usage (from the skill directory, once):
+    uv run scripts/agentpodcast.py init --home ~/Podcasts/my-show
+
+Then, with the show's own copy (it finds its home by itself):
+    uv run ~/Podcasts/my-show/scripts/agentpodcast.py doctor
+    uv run ~/Podcasts/my-show/scripts/agentpodcast.py collect
+    uv run ~/Podcasts/my-show/scripts/agentpodcast.py brief
+    uv run ~/Podcasts/my-show/scripts/agentpodcast.py check <script.md>
+    uv run ~/Podcasts/my-show/scripts/agentpodcast.py render <script.md>
 """
 
 from __future__ import annotations
@@ -21,7 +23,6 @@ import asyncio
 import concurrent.futures
 import json
 import os
-import re
 import shutil
 import socket
 import sys
@@ -39,18 +40,22 @@ from core import (
     STATE_DIR,
     VERSION,
     ConfigError,
+    ScriptError,
     cluster_items,
-    episode_number,
     iso,
     load_ledger,
     load_show,
+    load_yaml,
     load_source_map,
     load_sources,
     parse_feed,
     parse_github_releases,
     render_brief,
     score_item,
+    script_edition,
     select_stories,
+    split_frontmatter,
+    unknown_keys,
     validate_script,
 )
 
@@ -118,43 +123,47 @@ def command_init(args: argparse.Namespace) -> int:
     home = Path(args.home).expanduser().resolve() if args.home else default_home()
     source = Path(__file__).resolve().parent
     templates = source.parent / "templates"
+    if source == (home / "scripts").resolve():
+        raise ConfigError(
+            "this is the show's own copy of the engine. Run `init` with the scripts "
+            "in the skill directory (skills/agent-podcast/scripts/agentpodcast.py)."
+        )
     if not (templates / "show.yaml").exists():
-        raise ConfigError(f"templates not found next to the scripts: {templates}")
+        raise ConfigError(
+            f"templates not found at {templates}. Run `init` from the skill directory, "
+            "not from a show."
+        )
     ensure_dirs(home)
-    (home / "templates").mkdir(parents=True, exist_ok=True)
     update_only = bool(getattr(args, "update", False))
-    created: list[str] = []
+    force = bool(getattr(args, "force", False))
+    written: list[str] = []
     if not update_only:
         for name in ("show.yaml", "sources.yaml"):
             target = home / CONFIG_DIR / name
-            if target.exists() and not args.force:
+            if target.exists() and not force:
                 warn(f"{target} already exists; left untouched (use --force to overwrite)")
                 continue
             shutil.copy2(templates / name, target)
-            created.append(str(target))
-    for template in templates.glob("*"):
-        if template.is_file():
-            target = home / "templates" / template.name
-            if not target.exists() or args.force or update_only:
-                shutil.copy2(template, target)
+            written.append(str(target))
+    (home / "scripts").mkdir(parents=True, exist_ok=True)
     for script in source.glob("*.py"):
         target = home / "scripts" / script.name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if target.exists() and not (args.force or update_only):
+        if target.exists() and not (force or update_only):
             continue
         shutil.copy2(script, target)
-        created.append(str(target))
+        written.append(str(target))
     say(f"Show directory: {home}")
-    for path in created:
-        say(f"  {'updated' if update_only else 'created'} {path}")
+    for path in written:
+        say(f"  {'updated' if update_only else 'wrote'} {path}")
     if update_only:
         say("Engine refreshed. Configuration and data were left untouched.")
         return 0
+    engine = home / "scripts" / "agentpodcast.py"
     say("")
     say("Next:")
     say(f"  1. Edit {home / CONFIG_DIR / 'show.yaml'} (title, language, hosts, voices, topics).")
     say(f"  2. Edit {home / CONFIG_DIR / 'sources.yaml'} (the feeds you want to follow).")
-    say(f"  3. Run: python {home / 'scripts' / 'agentpodcast.py'} doctor --home {home}")
+    say(f"  3. Run: uv run {engine} doctor")
     return 0
 
 
@@ -199,6 +208,17 @@ def command_doctor(args: argparse.Namespace) -> int:
         fail(str(exc))
         return 1
 
+    for key in unknown_keys(
+        load_yaml(home / CONFIG_DIR / "show.yaml"), load_yaml(home / CONFIG_DIR / "sources.yaml")
+    ):
+        warn(f"{key} is not a known key and is ignored (typo?)")
+    for entry in [*enabled, *projects]:
+        if entry["topic"] not in show["topics"]:
+            warn(
+                f"{entry['id']} uses topic {entry['topic']!r}, which show.yaml does not declare; "
+                "it gets weight 0.5 and no quota"
+            )
+
     for binary in ("ffmpeg", "ffprobe"):
         if shutil.which(binary):
             ok(f"{binary} on PATH")
@@ -216,11 +236,7 @@ def command_doctor(args: argparse.Namespace) -> int:
             fail("edge-tts is not installed (pip install edge-tts)")
             failures += 1
     elif provider == "command":
-        if show["audio"]["command"]:
-            ok("custom TTS command configured")
-        else:
-            fail("audio.provider is `command` but audio.command is empty")
-            failures += 1
+        ok(f"custom TTS command · {show['audio']['command'][0]}")
     else:
         env_name = show["audio"]["api_key_env"]
         if os.environ.get(env_name, "").strip():
@@ -249,14 +265,19 @@ def command_doctor(args: argparse.Namespace) -> int:
         fail(f"only {free:.0f} MB free; an episode needs a few dozen MB")
         failures += 1
 
-    if not args.no_probe:
+    if not args.no_probe and enabled:
+        # One dead feed is normal and does not stop an edition; all of them is a problem.
+        down = 0
         for source in enabled:
             good, detail = probe_feed(source["url"])
             if good:
                 ok(f"{source['id']} · {detail}")
             else:
-                fail(f"{source['id']} · {detail}")
-                failures += 1
+                warn(f"{source['id']} · {detail}")
+                down += 1
+        if down == len(enabled):
+            fail("no feed responded; check the network or the URLs")
+            failures += 1
 
     say("")
     if failures:
@@ -278,7 +299,8 @@ def fetch(url: str, tries: int = 3, timeout: int = 20) -> bytes:
                 return response.read()
         except Exception as exc:  # noqa: BLE001 - retry any network failure
             last = exc
-            time.sleep(1.5 * (attempt + 1))
+            if attempt + 1 < tries:
+                time.sleep(1.5 * (attempt + 1))
     raise RuntimeError(f"{type(last).__name__}: {last}") from last
 
 
@@ -362,7 +384,10 @@ def command_collect(args: argparse.Namespace) -> int:
         say(str(out_dir / "selected.json"))
         return 0
 
-    say(f"\nEdition {edition} · {hours:g} h window · {len(items)} items from {len(sources)} feeds")
+    say(
+        f"\nEdition {edition} · {hours:g} h window · {len(items)} items from "
+        f"{len(sources)} feed(s) and {len(projects)} project(s)"
+    )
     if errors:
         say(f"Sources down: {', '.join(error['id'] for error in errors)}")
     if vetoed:
@@ -425,13 +450,18 @@ def command_check(args: argparse.Namespace) -> int:
     script = Path(args.script)
     if not script.exists():
         raise ConfigError(f"script not found: {script}")
+    text = script.read_text(encoding="utf-8")
     if args.sources:
         payload = json.loads(Path(args.sources).read_text(encoding="utf-8"))
         sources = {int(key): value for key, value in payload.items()}
     else:
-        edition = args.edition or latest_edition(home)
+        edition = (
+            args.edition
+            or script_edition(split_frontmatter(text)[0], script, home / DATA_DIR)
+            or latest_edition(home)
+        )
         sources = load_source_map(home / DATA_DIR / edition)
-    report = validate_script(script.read_text(encoding="utf-8"), show, sources, strict=args.strict)
+    report = validate_script(text, show, sources, strict=args.strict)
 
     say(f"Script: {script}")
     say(
@@ -538,7 +568,7 @@ def build_parser() -> argparse.ArgumentParser:
     init = subparsers.add_parser("init", help="create a show directory from the templates")
     init.add_argument("--home", help="show directory (default: ~/Podcasts/my-show)")
     init.add_argument("--force", action="store_true", help="overwrite existing files, including config")
-    init.add_argument("--update", action="store_true", help="refresh scripts and templates; leave config untouched")
+    init.add_argument("--update", action="store_true", help="refresh the show's scripts; leave config untouched")
     init.set_defaults(func=command_init)
 
     doctor = subparsers.add_parser("doctor", help="check the show before running an edition")
@@ -592,7 +622,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except (ConfigError, RuntimeError, FileNotFoundError) as exc:
+    except (ConfigError, ScriptError, RuntimeError, OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
