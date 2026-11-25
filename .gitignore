@@ -11,3 +11,6 @@ output/
 state/
 cache/
 .DS_Store
+
+# Local agent settings
+.claude/
