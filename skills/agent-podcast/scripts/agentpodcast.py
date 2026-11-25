@@ -215,11 +215,18 @@ def command_doctor(args: argparse.Namespace) -> int:
         except ImportError:
             fail("edge-tts is not installed (pip install edge-tts)")
             failures += 1
-    else:
+    elif provider == "command":
         if show["audio"]["command"]:
             ok("custom TTS command configured")
         else:
             fail("audio.provider is `command` but audio.command is empty")
+            failures += 1
+    else:
+        env_name = show["audio"]["api_key_env"]
+        if os.environ.get(env_name, "").strip():
+            ok(f"{provider} · model {show['audio']['model']} · key in {env_name}")
+        else:
+            fail(f"{provider} needs an API key: set {env_name} in the environment")
             failures += 1
 
     for host in show["hosts"]:

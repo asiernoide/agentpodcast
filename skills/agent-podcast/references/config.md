@@ -98,6 +98,36 @@ audio:
 
 The command must write audio to `{out}`. ffmpeg converts it afterwards, so AIFF, WAV or MP3 all work.
 
+### TTS providers
+
+| `provider` | API key | `voice` value | Default `model` |
+|---|---|---|---|
+| `edge` | none | Edge `ShortName`, e.g. `en-GB-SoniaNeural` | n/a |
+| `openai` | `OPENAI_API_KEY` | `alloy`, `nova`, `onyx`, `shimmer`... | `gpt-4o-mini-tts` |
+| `elevenlabs` | `ELEVENLABS_API_KEY` | voice ID from the ElevenLabs dashboard | `eleven_multilingual_v2` |
+| `gemini` | `GEMINI_API_KEY` | `Kore`, `Puck`, `Charon`... | `gemini-3.8-flash-tts` |
+| `command` | none | any string passed as `{voice}` | n/a |
+
+Keys are read from the environment at synthesis time. Never put one in `show.yaml`; `doctor` only checks that the variable exists.
+
+- `model` overrides the provider default. Model names change; if one is retired, set the new one here.
+- `api_key_env` points at a different variable name, for example `MY_OPENAI_KEY`.
+- `base_url` also lets an OpenAI-compatible server work: `provider: openai` with `base_url: http://localhost:8000/v1`.
+- `voice_settings` is passed through to ElevenLabs as its `voice_settings` object (`stability`, `similarity_boost`, `style`, `speed`).
+- `rate` maps to OpenAI's `speed` and ElevenLabs' `speed` (clamped to each provider's range). `pitch` is Edge only.
+- `voices --locale` lists Edge voices. For the other providers, copy the voice name or ID from their dashboard.
+
+A Gemini provider example:
+
+```yaml
+audio:
+  provider: gemini
+  model: gemini-3.8-flash-tts
+  # GEMINI_API_KEY must be set in the environment
+```
+
+Gemini returns WAV or raw PCM depending on the requested format; the engine writes a WAV either way and lets ffmpeg handle the rest.
+
 ## sources.yaml
 
 ### `sources`

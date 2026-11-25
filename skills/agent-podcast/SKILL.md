@@ -1,7 +1,7 @@
 ---
 name: agent-podcast
 description: "Use when running a personal podcast from RSS feeds."
-version: 0.1.0
+version: 0.1.1
 author: agentpodcast contributors
 license: MIT
 platforms: [linux, macos, windows]
@@ -56,7 +56,7 @@ Ask these questions in one compact message, not one by one. Adapt the wording; d
 4. **Length.** Target words or minutes. 1500 words is about 10 minutes.
 5. **Topics and sources.** Ask for feed URLs, or an OPML export from their RSS reader. If they have no feeds, offer to find a few for their topics with web search and confirm the list before writing it.
 6. **Hosts.** One to three. Names must be one word (they become the script labels), plus a one-line character brief for each.
-7. **Voices.** Run `voices --locale <locale>` and let them pick one per host. Offer two or three candidates, not the whole list.
+7. **Voices.** Edge works without a key: run `voices --locale <locale>` and offer two or three candidates per host. If they want OpenAI, ElevenLabs or Gemini, set `audio.provider` and the matching environment variable (`OPENAI_API_KEY`, `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`); the voice is the provider's name or ID.
 8. **Delivery.** This chat through your own messaging tool, a folder, or both. Never assume a platform.
 
 Then set up the show:

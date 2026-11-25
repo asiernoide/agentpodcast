@@ -1,0 +1,57 @@
+version: 1
+
+show:
+  title: "The Daily Desk"
+  language: en
+  timezone: UTC
+  target_words: 1500
+  style: "Two hosts, plain language. Explain why each story matters; no filler."
+
+edition:
+  window_hours: 36
+  half_life_hours: 18
+  target_stories: 8
+  max_per_source: 2
+
+hosts:
+  - name: Ana
+    voice: en-GB-SoniaNeural
+    rate: "+0%"
+    pitch: "+0Hz"
+    brief: "Calm, precise, dry humour."
+  - name: Bo
+    voice: en-US-GuyNeural
+    rate: "+0%"
+    pitch: "+0Hz"
+    brief: "Curious, asks the obvious question."
+
+topics:
+  ai:
+    weight: 1.2
+    quota: 3
+    keywords: ["model", "agent", "inference", "benchmark", "open source"]
+  gaming:
+    weight: 0.8
+    quota: 3
+    keywords: ["steam", "console", "release", "studio", "patch"]
+  tech:
+    weight: 0.7
+    quota: 2
+    keywords: ["security", "chip", "linux", "browser", "cloud"]
+
+scoring:
+  impact_words: ["billion", "layoffs", "lawsuit", "breach", "outage", "launch"]
+  penalties:
+    - words: ["deal", "discount", "coupon", "best"]
+      factor: 0.2
+    - words: ["guide", "walkthrough", "how to"]
+      factor: 0.3
+  vetoes: []
+  families: []
+
+audio:
+  provider: edge
+  line_pause_ms: 420
+  block_pause_ms: 1000
+  loudness: -16
+  replacements: {}

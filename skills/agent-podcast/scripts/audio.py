@@ -7,14 +7,22 @@ template. ffmpeg does the conversion, concatenation and loudness normalisation.
 
 from __future__ import annotations
 
+import base64
+import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
+import wave
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from core import (
+    TTS_DEFAULTS,
     ConfigError,
     episode_number,
     load_ledger,
@@ -101,6 +109,221 @@ def synth_command(text: str, voice: str, out_mp3: Path, template: list[str]) -> 
     run(command, timeout=180)
     if not out_mp3.exists() or out_mp3.stat().st_size == 0:
         raise AudioError(f"the command provider produced no audio for {text[:60]!r}")
+
+
+# --------------------------------------------------------------------------- #
+# Hosted providers
+# --------------------------------------------------------------------------- #
+def _api_key(provider: str, settings: dict[str, Any]) -> str:
+    env_name = settings.get("api_key_env") or TTS_DEFAULTS[provider]["api_key_env"]
+    key = os.environ.get(env_name, "").strip()
+    if not key:
+        raise ConfigError(
+            f"{provider} needs an API key: set {env_name} in the environment "
+            "(never in show.yaml)."
+        )
+    return key
+
+
+def _write_audio(data: bytes, path: Path) -> None:
+    if not data:
+        raise AudioError("the provider returned no audio")
+    path.write_bytes(data)
+    if not path.exists() or path.stat().st_size == 0:
+        raise AudioError("the provider returned an empty audio file")
+
+
+def _post_json(
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    *,
+    secret: str = "",
+    timeout: int = 180,
+    opener: Any = None,
+) -> bytes:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+    )
+    request.add_header("Content-Type", "application/json")
+    for name, value in headers.items():
+        request.add_header(name, value)
+    opener = opener or urllib.request.urlopen
+    try:
+        with opener(request, timeout=timeout) as response:
+            return response.read()
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")[:600]
+        if secret:
+            body = body.replace(secret, "***")
+        body = SPACE_RE.sub(" ", body).strip()
+        raise AudioError(f"provider returned HTTP {exc.code}: {body}") from None
+    except urllib.error.URLError as exc:
+        raise AudioError(f"provider request failed: {exc.reason}") from None
+
+
+def _speed_from_rate(rate: str | None, low: float = 0.25, high: float = 4.0) -> float:
+    if not rate:
+        return 1.0
+    match = re.match(r"^([+-]?\d+(?:\.\d+)?)%$", str(rate).strip())
+    if not match:
+        return 1.0
+    return max(low, min(high, 1.0 + float(match.group(1)) / 100.0))
+
+
+def synth_openai(
+    text: str,
+    host: dict[str, Any],
+    settings: dict[str, Any],
+    out_mp3: Path,
+    opener: Any = None,
+) -> None:
+    """OpenAI audio/speech, or any API that implements the same endpoint."""
+    key = _api_key("openai", settings)
+    base = (settings.get("base_url") or TTS_DEFAULTS["openai"]["base_url"]).rstrip("/")
+    payload: dict[str, Any] = {
+        "model": settings.get("model") or TTS_DEFAULTS["openai"]["model"],
+        "voice": host["voice"],
+        "input": text,
+        "response_format": "mp3",
+    }
+    speed = _speed_from_rate(host.get("rate"))
+    if abs(speed - 1.0) > 0.001:
+        payload["speed"] = round(speed, 3)
+    body = _post_json(
+        f"{base}/audio/speech",
+        payload,
+        {"Authorization": f"Bearer {key}", "Accept": "audio/mpeg"},
+        secret=key,
+        opener=opener,
+    )
+    _write_audio(body, out_mp3)
+
+
+def synth_elevenlabs(
+    text: str,
+    host: dict[str, Any],
+    settings: dict[str, Any],
+    out_mp3: Path,
+    opener: Any = None,
+) -> None:
+    key = _api_key("elevenlabs", settings)
+    base = (settings.get("base_url") or TTS_DEFAULTS["elevenlabs"]["base_url"]).rstrip("/")
+    voice_id = quote(str(host["voice"]), safe="")
+    payload: dict[str, Any] = {
+        "text": text,
+        "model_id": settings.get("model") or TTS_DEFAULTS["elevenlabs"]["model"],
+    }
+    voice_settings = dict(settings.get("voice_settings") or {})
+    speed = _speed_from_rate(host.get("rate"), low=0.7, high=1.2)
+    if abs(speed - 1.0) > 0.001 and "speed" not in voice_settings:
+        voice_settings["speed"] = round(speed, 3)
+    if voice_settings:
+        payload["voice_settings"] = voice_settings
+    body = _post_json(
+        f"{base}/text-to-speech/{voice_id}?output_format=mp3_44100_128",
+        payload,
+        {"xi-api-key": key, "Accept": "audio/mpeg"},
+        secret=key,
+        opener=opener,
+    )
+    _write_audio(body, out_mp3)
+
+
+def _gemini_audio(payload: dict[str, Any]) -> tuple[bytes, str]:
+    blocks: list[dict[str, Any]] = []
+    output_audio = payload.get("output_audio")
+    if isinstance(output_audio, dict):
+        blocks.append(output_audio)
+    for step in payload.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        for block in step.get("content") or []:
+            if isinstance(block, dict):
+                blocks.append(block)
+    for block in blocks:
+        data = block.get("data")
+        if not data:
+            continue
+        try:
+            decoded = base64.b64decode(data)
+        except (ValueError, TypeError):
+            continue
+        if decoded:
+            mime = str(block.get("mime_type") or block.get("mimeType") or "audio/wav")
+            return decoded, mime
+    raise AudioError("gemini returned no audio block")
+
+
+def _mime_rate(mime: str) -> int | None:
+    match = re.search(r"(?:rate|sample_rate)=(\d+)", mime)
+    return int(match.group(1)) if match else None
+
+
+def _wrap_pcm(data: bytes, path: Path, rate: int = 24000) -> None:
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(data)
+
+
+def synth_gemini(
+    text: str,
+    host: dict[str, Any],
+    settings: dict[str, Any],
+    out_wav: Path,
+    opener: Any = None,
+) -> None:
+    key = _api_key("gemini", settings)
+    base = (settings.get("base_url") or TTS_DEFAULTS["gemini"]["base_url"]).rstrip("/")
+    payload = {
+        "model": settings.get("model") or TTS_DEFAULTS["gemini"]["model"],
+        "input": [
+            {
+                "type": "user_input",
+                "content": [{"type": "text", "text": text}],
+            }
+        ],
+        "response_format": {"type": "audio"},
+        "generation_config": {"speech_config": [{"voice": host["voice"]}]},
+    }
+    body = _post_json(
+        f"{base}/interactions",
+        payload,
+        {"x-goog-api-key": key},
+        secret=key,
+        opener=opener,
+    )
+    try:
+        response = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise AudioError(f"gemini returned a non-JSON response: {body[:200]!r}") from exc
+    audio_data, mime = _gemini_audio(response)
+    if "l16" in mime.casefold() or "pcm" in mime.casefold():
+        _wrap_pcm(audio_data, out_wav, _mime_rate(mime) or 24000)
+    else:
+        _write_audio(audio_data, out_wav)
+
+
+def synth_http(
+    provider: str,
+    text: str,
+    host: dict[str, Any],
+    settings: dict[str, Any],
+    out: Path,
+    opener: Any = None,
+) -> None:
+    if provider == "openai":
+        synth_openai(text, host, settings, out, opener=opener)
+    elif provider == "elevenlabs":
+        synth_elevenlabs(text, host, settings, out, opener=opener)
+    elif provider == "gemini":
+        synth_gemini(text, host, settings, out, opener=opener)
+    else:
+        raise AudioError(f"unknown TTS provider: {provider}")
 
 
 def silence(duration_ms: int, out_wav: Path) -> None:
@@ -264,13 +487,15 @@ def render(
         host = voices.get(segment["speaker"])
         if host is None:
             raise AudioError(f"no voice configured for {segment['speaker']}")
-        mp3 = work / f"segment_{index:04d}.mp3"
+        mp3 = work / f"segment_{index:04d}{'.wav' if provider == 'gemini' else '.mp3'}"
         wav = work / f"segment_{index:04d}.wav"
         print(f"  [{index:04d}] {segment['speaker']}: {segment['text'][:70]}...", file=sys.stderr)
         if provider == "edge":
             synth_edge(segment["text"], host["voice"], host["rate"], host["pitch"], mp3)
-        else:
+        elif provider == "command":
             synth_command(segment["text"], host["voice"], mp3, pauses["command"])
+        else:
+            synth_http(provider, segment["text"], host, pauses, mp3)
         to_wav(mp3, wav)
         entries.append(wav)
         entries.append(silence_line)

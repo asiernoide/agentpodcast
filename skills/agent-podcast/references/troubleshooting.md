@@ -11,6 +11,18 @@ One dead feed is normal: DNS fails, a site moves, a feed returns 403. `collect` 
 - If it keeps failing, switch `audio.provider` to `command` with a local engine, or wait.
 - A very long line can time out. Split it into two lines.
 
+## A hosted provider returns 401 or 403
+
+`doctor` only checks that the environment variable exists. A wrong, expired or under-scoped key shows up when rendering. Put the key in the environment of the process that runs the engine, never in `show.yaml`, and try again. The engine redacts the key from error messages, but do not paste a provider error into a public issue without reading it first.
+
+## A hosted provider returns 404 or a model error
+
+Set `audio.model` explicitly. Model names are provider-specific and get retired. The defaults are `gpt-4o-mini-tts` for OpenAI, `eleven_multilingual_v2` for ElevenLabs and `gemini-3.8-flash-tts` for Gemini; if one stops working, check the provider's current list and override it.
+
+## Rate and pitch do nothing with a hosted provider
+
+`pitch` is Edge only. `rate` maps to OpenAI's and ElevenLabs' speed parameter; Gemini does not expose a speed control. Use the provider's own voice settings or style instructions when available.
+
 ## ffmpeg is missing
 
 `render` needs `ffmpeg` and `ffprobe`:

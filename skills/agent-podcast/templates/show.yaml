@@ -27,7 +27,8 @@ edition:
 
 hosts:
   - name: Host
-    # Any Edge voice: run `python scripts/agentpodcast.py voices --locale en` to list them.
+    # Depends on the provider: an Edge ShortName, an OpenAI voice (alloy, nova...),
+    # an ElevenLabs voice ID, or a Gemini voice name (Kore, Puck...).
     voice: en-US-AriaNeural
     rate: "+0%"
     pitch: "+0Hz"
@@ -72,8 +73,16 @@ scoring:
   #     max: 1
 
 audio:
-  # `edge` is free and needs no key. `command` runs any TTS CLI you already have.
+  # edge (free, no key) | openai | elevenlabs | gemini | command
   provider: edge
+  # Provider defaults, used when the key is empty:
+  #   openai      model gpt-4o-mini-tts        key OPENAI_API_KEY      base https://api.openai.com/v1
+  #   elevenlabs  model eleven_multilingual_v2 key ELEVENLABS_API_KEY  base https://api.elevenlabs.io/v1
+  #   gemini      model gemini-3.8-flash-tts   key GEMINI_API_KEY      base https://generativelanguage.googleapis.com/v1beta
+  # model: ""
+  # api_key_env: ""
+  # base_url: ""            # also for OpenAI-compatible endpoints
+  # voice_settings: {}      # ElevenLabs only, e.g. {stability: 0.4, similarity_boost: 0.8}
   # For provider: command, give an argv list. Placeholders: {text}, {voice}, {out}.
   # command: ["say", "-v", "{voice}", "-o", "{out}", "{text}"]
   line_pause_ms: 420

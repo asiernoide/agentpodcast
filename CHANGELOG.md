@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-11-25
+
+### Added
+
+- ElevenLabs, OpenAI and Gemini TTS providers. Keys are read from the environment and never stored in YAML.
+- `base_url` for OpenAI-compatible endpoints and `voice_settings` for ElevenLabs.
+- A worked example with six public feeds and Mermaid diagrams.
+
+### Changed
+
+- `audio.provider` now accepts `openai`, `elevenlabs` and `gemini`; `command` remains the escape hatch for anything else.
+
 ## [0.1.0] - 2026-11-25
 
 ### Added

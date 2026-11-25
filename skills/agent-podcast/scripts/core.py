@@ -20,7 +20,7 @@ from typing import Any, Iterable
 import feedparser
 import yaml
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 
 CONFIG_DIR = "config"
 DATA_DIR = "data"
@@ -31,6 +31,27 @@ CACHE_DIR = "cache"
 DEFAULT_HALF_LIFE_HOURS = 18.0
 DEFAULT_UNDATED_PENALTY = 0.5
 CLUSTER_THRESHOLD = 0.55
+
+TTS_PROVIDERS = ("edge", "openai", "elevenlabs", "gemini", "command")
+TTS_DEFAULTS = {
+    "edge": {"model": "", "api_key_env": "", "base_url": ""},
+    "openai": {
+        "model": "gpt-4o-mini-tts",
+        "api_key_env": "OPENAI_API_KEY",
+        "base_url": "https://api.openai.com/v1",
+    },
+    "elevenlabs": {
+        "model": "eleven_multilingual_v2",
+        "api_key_env": "ELEVENLABS_API_KEY",
+        "base_url": "https://api.elevenlabs.io/v1",
+    },
+    "gemini": {
+        "model": "gemini-3.8-flash-tts",
+        "api_key_env": "GEMINI_API_KEY",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+    },
+    "command": {"model": "", "api_key_env": "", "base_url": ""},
+}
 
 # A compact multilingual stop list. It is not a language model: it only keeps
 # common glue words out of the title-similarity score, whatever the show language.
@@ -227,8 +248,19 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(audio_raw, dict):
         raise ConfigError("show.yaml: `audio:` must be a mapping")
     provider = _as_str(audio_raw.get("provider"), "audio.provider", "edge").strip().lower()
-    if provider not in {"edge", "command"}:
-        raise ConfigError("audio.provider: use `edge` or `command`")
+    if provider not in TTS_PROVIDERS:
+        raise ConfigError(
+            "audio.provider: use `edge`, `openai`, `elevenlabs`, `gemini` or `command`"
+        )
+    defaults = TTS_DEFAULTS[provider]
+    model = _as_str(audio_raw.get("model"), "audio.model", defaults["model"]).strip()
+    api_key_env = _as_str(
+        audio_raw.get("api_key_env"), "audio.api_key_env", defaults["api_key_env"]
+    ).strip()
+    base_url = _as_str(audio_raw.get("base_url"), "audio.base_url", defaults["base_url"]).strip()
+    voice_settings = audio_raw.get("voice_settings") or {}
+    if not isinstance(voice_settings, dict):
+        raise ConfigError("audio.voice_settings: must be a mapping")
     command = audio_raw.get("command") or []
     if provider == "command":
         if not isinstance(command, list) or not command:
@@ -239,6 +271,10 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
         command = [str(part) for part in command]
     else:
         command = []
+    if provider not in {"edge", "command"} and not base_url:
+        raise ConfigError(f"audio.base_url: {provider} needs an API endpoint")
+    if provider not in {"edge", "command"} and not api_key_env:
+        raise ConfigError(f"audio.api_key_env: {provider} needs the name of an environment variable")
 
     return {
         "version": _as_int(data.get("version"), "version", 1),
@@ -262,6 +298,10 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
         "scoring": scoring,
         "audio": {
             "provider": provider,
+            "model": model,
+            "api_key_env": api_key_env,
+            "base_url": base_url,
+            "voice_settings": voice_settings,
             "command": command,
             "line_pause_ms": _as_int(audio_raw.get("line_pause_ms"), "audio.line_pause_ms", 420),
             "block_pause_ms": _as_int(audio_raw.get("block_pause_ms"), "audio.block_pause_ms", 1000),

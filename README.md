@@ -1,6 +1,6 @@
 # Agent Podcast
 
-**Feeds in, episode out.** A local-first newsroom for your AI agent: it collects the feeds you choose, selects the stories, writes a dossier and validates the script. Your agent writes the episode; a text-to-speech engine reads it. No server, no account, no API keys.
+**Feeds in, episode out.** A local-first newsroom for your AI agent: it collects the feeds you choose, selects the stories, writes a dossier and validates the script. Your agent writes the episode; a text-to-speech engine reads it. No server, no account, and Edge TTS works without a key.
 
 ## What it does
 
@@ -62,19 +62,17 @@ The result is `output/<edition>.mp3` plus `output/<edition>-sources.md`.
 
 ## Architecture
 
-```
-feeds ──► collect ──► score ──► cluster ──► select ──► selected.json
-                                                         │
-                                                         ▼
-                                                     brief.md
-                                                         │
-                                              agent: verify + write
-                                                         ▼
-                                                     script.md
-                                                         │
-                                                   check ──► render
-                                                         │
-                                              mp3 + sources.md
+```mermaid
+flowchart LR
+    F["Feeds"] --> C["collect"]
+    C --> S["score · cluster · select"]
+    S --> D["brief.md"]
+    D --> A["Agent: verify and write"]
+    A --> K{"check"}
+    K -- "errors" --> A
+    K -- "ok" --> R["render"]
+    R --> O["episode.mp3 + sources.md"]
+    O --> M["Agent messaging tool"]
 ```
 
 Three rules keep it small and predictable:
@@ -85,6 +83,58 @@ Three rules keep it small and predictable:
 
 Everything lives in one directory: `config/`, `scripts/`, `data/`, `output/`, `state/`, `cache/`. Move it, copy it, delete it; nothing outside is touched.
 
+## Voices
+
+Edge TTS is the default: free, no key, and `voices --locale` lists what it can speak.
+
+For a different sound, set `audio.provider` to `openai`, `elevenlabs` or `gemini` and put the key in the matching environment variable (`OPENAI_API_KEY`, `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`). `rate` maps to their speed control where they have one; `pitch` is Edge only. Keys never live in YAML.
+
+Anything else can be wrapped with `provider: command`, which runs any TTS CLI you already have.
+
+## A worked example
+
+[`examples/daily-desk/`](examples/daily-desk/) is a complete two-host show: six public feeds across AI, gaming and tech, a 36-hour window and Edge voices.
+
+```mermaid
+flowchart LR
+    subgraph feeds["Six example feeds"]
+        AI["AI · 2 feeds"]
+        G["Gaming · 2 feeds"]
+        T["Tech · 2 feeds"]
+    end
+    AI --> C["collect"]
+    G --> C
+    T --> C
+    C --> S["score · cluster · select"]
+    S --> D["brief.md"]
+    D --> A["agent: verify and write"]
+    A --> K{"check"}
+    K -- "errors" --> A
+    K -- "ok" --> R["render"]
+    R --> O["episode.mp3 + sources.md"]
+    O --> M["agent sends it"]
+```
+
+The core of the configuration:
+
+```yaml
+show:
+  title: "The Daily Desk"
+  language: en
+  target_words: 1500
+hosts:
+  - name: Ana
+    voice: en-GB-SoniaNeural
+  - name: Bo
+    voice: en-US-GuyNeural
+topics:
+  ai:     {weight: 1.2, quota: 3, keywords: [model, agent, inference]}
+  gaming: {weight: 0.8, quota: 3, keywords: [steam, console, release]}
+  tech:   {weight: 0.7, quota: 2, keywords: [security, chip, open source]}
+```
+
+The six feeds are a demo, not a reading list. The project ships no catalog: replace them with your own, or ask your agent to convert an OPML export.
+
 ## Configuration
 
 `config/show.yaml` defines the show: language, length, hosts, voices and topics. `config/sources.yaml` holds the feeds, empty on purpose. Full reference: [`skills/agent-podcast/references/config.md`](skills/agent-podcast/references/config.md).
@@ -94,7 +144,7 @@ No sources ship with the project. Add your own feed URLs, or ask your agent to c
 ## What it is not
 
 - Not a podcast host or a server. It produces files; where they go is your call.
-- Not a paid service. Edge TTS is free; `audio.provider: command` lets you use any local engine.
+- Not a hosted service. Edge TTS is free and needs no key; ElevenLabs, OpenAI and Gemini use your own key; `audio.provider: command` wraps anything else.
 - Not a feed catalog. You decide what you read.
 
 ## License
