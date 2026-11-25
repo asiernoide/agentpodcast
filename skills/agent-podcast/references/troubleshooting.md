@@ -1,0 +1,46 @@
+# Troubleshooting
+
+## `doctor` fails on a feed
+
+One dead feed is normal: DNS fails, a site moves, a feed returns 403. `collect` records it under `errors` and carries on. Open the URL in a browser; if it is gone, disable it (`enabled: false`) or replace it. Do not remove every source because one failed.
+
+## `edge-tts` fails or produces no audio
+
+- It needs network access to Microsoft's speech endpoint.
+- Retry once; transient failures happen.
+- If it keeps failing, switch `audio.provider` to `command` with a local engine, or wait.
+- A very long line can time out. Split it into two lines.
+
+## ffmpeg is missing
+
+`render` needs `ffmpeg` and `ffprobe`:
+
+- macOS: `brew install ffmpeg`
+- Debian/Ubuntu: `sudo apt install ffmpeg`
+- Windows: `winget install Gyan.FFmpeg`
+
+`doctor` checks both binaries before an edition starts.
+
+## `check` complains about a figure
+
+That is the validator doing its job. The figure is not in the summary of any source cited by that block. Open the link, verify it, and either keep it with confidence or remove it. It is a warning, not a bug.
+
+## The episode number is wrong
+
+`state/editions.json` maps edition dates to episode numbers. `render` assigns a stable number per date once and never renumbers. If a test render created a real entry, edit that file with the agent or by hand before publishing. Do not put the number in the script.
+
+## The mp3 has no title in the chat app
+
+Chat apps read the ID3 tags, not the file name. `render` writes `title`, `artist`, `album`, `track` and `date`. If the app still shows the file name, the tags were lost in transit; send the file as a document, not as a compressed preview.
+
+## The show has no sources
+
+`sources.yaml` ships empty on purpose. Add feeds, or ask the agent to convert an OPML export. A show with zero enabled sources is a configuration error: `collect` refuses to run.
+
+## Moving the show
+
+The directory is self-contained: `config/`, `scripts/`, `data/`, `output/`, `state/`, `cache/`. Move or copy it anywhere and run `doctor` again. The `cache/` directory can be deleted at any time; it only holds TTS segments.
+
+## Updating the engine
+
+Run `init --home <show> --update`. It refreshes `scripts/` and `templates/` and leaves `config/`, `data/`, `output/` and `state/` untouched. Do not use `--force` for this: it also overwrites the configuration.

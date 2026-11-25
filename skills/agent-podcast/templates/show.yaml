@@ -1,0 +1,87 @@
+# Agent Podcast · show configuration
+# Edit this file and config/sources.yaml, then run:
+#   python scripts/agentpodcast.py doctor --home <this directory>
+
+version: 1
+
+show:
+  title: "My Podcast"
+  # Everything the agent writes uses this language. Use a BCP-47 tag (en, en-GB,
+  # de-DE, ja) or a plain name (German, Japanese). The engine itself stays English.
+  language: en
+  timezone: UTC
+  # Rough length of the script. 1500 words is about 10 minutes at 150 wpm.
+  target_words: 1500
+  # Free-form editorial brief for the writer. Say what the show sounds like.
+  style: "Two hosts, plain language, no filler. Explain why each story matters."
+
+edition:
+  # A story older than this is not eligible.
+  window_hours: 36
+  # How fast a story loses value with age (hours until half score).
+  half_life_hours: 18
+  # How many stories the selector should try to include.
+  target_stories: 8
+  # No single feed can take more than this many slots.
+  max_per_source: 2
+
+hosts:
+  - name: Host
+    # Any Edge voice: run `python scripts/agentpodcast.py voices --locale en` to list them.
+    voice: en-US-AriaNeural
+    rate: "+0%"
+    pitch: "+0Hz"
+    brief: "Calm and precise."
+  - name: CoHost
+    voice: en-US-GuyNeural
+    rate: "+0%"
+    pitch: "+0Hz"
+    brief: "Curious, asks the obvious question."
+  # One host is fine: delete the second block. Three is the maximum.
+
+topics:
+  # Each feed in sources.yaml points at one of these topics.
+  news:
+    weight: 1.0
+    # Maximum stories from this topic in an edition.
+    quota: 8
+    # Words that raise a story's score when they appear in the headline or summary.
+    keywords: []
+  tech:
+    weight: 0.8
+    quota: 4
+    keywords: ["release", "security", "chip", "open source"]
+
+scoring:
+  # Journalistic impact words: a story that has one scores higher.
+  impact_words: ["billion", "layoffs", "lawsuit", "breach", "outage", "launch"]
+  # Multipliers for stories that look like ads, guides or clickbait.
+  penalties:
+    - words: ["deal", "discount", "coupon", "best"]
+      factor: 0.2
+    - words: ["guide", "walkthrough", "how to"]
+      factor: 0.3
+  # Drop a story entirely if it contains any of these.
+  vetoes: []
+  # Optional: limits how many stories about the same event can enter one edition.
+  families: []
+  # Example:
+  # families:
+  #   - name: product-launch
+  #     words: ["product name", "model number"]
+  #     max: 1
+
+audio:
+  # `edge` is free and needs no key. `command` runs any TTS CLI you already have.
+  provider: edge
+  # For provider: command, give an argv list. Placeholders: {text}, {voice}, {out}.
+  # command: ["say", "-v", "{voice}", "-o", "{out}", "{text}"]
+  line_pause_ms: 420
+  block_pause_ms: 1000
+  # Integrated loudness target in LUFS. -16 is the usual podcast level.
+  loudness: -16
+  # Text substitutions for names or abbreviations your voice mispronounces.
+  replacements: {}
+  # Example:
+  # replacements:
+  #   "API": "A P I"

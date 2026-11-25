@@ -1,0 +1,594 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["feedparser>=6", "PyYAML>=6", "edge-tts>=6"]
+# ///
+"""Agent Podcast: feeds in, episode out.
+
+Usage:
+    uv run agentpodcast.py init --home ~/Podcasts/my-show
+    uv run agentpodcast.py doctor --home ~/Podcasts/my-show
+    uv run agentpodcast.py collect --home ~/Podcasts/my-show
+    uv run agentpodcast.py brief --home ~/Podcasts/my-show
+    uv run agentpodcast.py check script.md --home ~/Podcasts/my-show
+    uv run agentpodcast.py render script.md --home ~/Podcasts/my-show
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import concurrent.futures
+import json
+import os
+import re
+import shutil
+import socket
+import sys
+import time
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from core import (
+    CACHE_DIR,
+    CONFIG_DIR,
+    DATA_DIR,
+    OUTPUT_DIR,
+    STATE_DIR,
+    VERSION,
+    ConfigError,
+    cluster_items,
+    episode_number,
+    iso,
+    load_ledger,
+    load_show,
+    load_source_map,
+    load_sources,
+    parse_feed,
+    parse_github_releases,
+    render_brief,
+    score_item,
+    select_stories,
+    validate_script,
+)
+
+UA = f"AgentPodcast/{VERSION} (+https://github.com/asiernoide/agentpodcast)"
+GITHUB_RELEASES = "https://github.com/{repo}/releases.atom"
+
+
+# --------------------------------------------------------------------------- #
+# Output helpers
+# --------------------------------------------------------------------------- #
+def say(message: str = "") -> None:
+    print(message, flush=True)
+
+
+def ok(message: str) -> None:
+    print(f"  [ OK ] {message}")
+
+
+def fail(message: str) -> None:
+    print(f"  [FAIL] {message}")
+
+
+def warn(message: str) -> None:
+    print(f"  [WARN] {message}")
+
+
+# --------------------------------------------------------------------------- #
+# Paths
+# --------------------------------------------------------------------------- #
+def default_home() -> Path:
+    return Path.home() / "Podcasts" / "my-show"
+
+
+def resolve_home(value: str | None, *, allow_missing: bool = False) -> Path:
+    if value:
+        home = Path(value).expanduser().resolve()
+    else:
+        env = os.environ.get("AGENTPODCAST_HOME")
+        if env:
+            home = Path(env).expanduser().resolve()
+        else:
+            script_parent = Path(__file__).resolve().parent
+            if (script_parent.parent / CONFIG_DIR / "show.yaml").exists():
+                home = script_parent.parent
+            elif (Path.cwd() / CONFIG_DIR / "show.yaml").exists():
+                home = Path.cwd()
+            else:
+                home = default_home()
+    if not allow_missing and not (home / CONFIG_DIR / "show.yaml").exists():
+        raise ConfigError(
+            f"no show at {home}. Run `init --home <dir>` first, or pass --home."
+        )
+    return home
+
+
+def ensure_dirs(home: Path) -> None:
+    for name in (CONFIG_DIR, DATA_DIR, OUTPUT_DIR, STATE_DIR, CACHE_DIR):
+        (home / name).mkdir(parents=True, exist_ok=True)
+
+
+# --------------------------------------------------------------------------- #
+# init
+# --------------------------------------------------------------------------- #
+def command_init(args: argparse.Namespace) -> int:
+    home = Path(args.home).expanduser().resolve() if args.home else default_home()
+    source = Path(__file__).resolve().parent
+    templates = source.parent / "templates"
+    if not (templates / "show.yaml").exists():
+        raise ConfigError(f"templates not found next to the scripts: {templates}")
+    ensure_dirs(home)
+    (home / "templates").mkdir(parents=True, exist_ok=True)
+    update_only = bool(getattr(args, "update", False))
+    created: list[str] = []
+    if not update_only:
+        for name in ("show.yaml", "sources.yaml"):
+            target = home / CONFIG_DIR / name
+            if target.exists() and not args.force:
+                warn(f"{target} already exists; left untouched (use --force to overwrite)")
+                continue
+            shutil.copy2(templates / name, target)
+            created.append(str(target))
+    for template in templates.glob("*"):
+        if template.is_file():
+            target = home / "templates" / template.name
+            if not target.exists() or args.force or update_only:
+                shutil.copy2(template, target)
+    for script in source.glob("*.py"):
+        target = home / "scripts" / script.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists() and not (args.force or update_only):
+            continue
+        shutil.copy2(script, target)
+        created.append(str(target))
+    say(f"Show directory: {home}")
+    for path in created:
+        say(f"  {'updated' if update_only else 'created'} {path}")
+    if update_only:
+        say("Engine refreshed. Configuration and data were left untouched.")
+        return 0
+    say("")
+    say("Next:")
+    say(f"  1. Edit {home / CONFIG_DIR / 'show.yaml'} (title, language, hosts, voices, topics).")
+    say(f"  2. Edit {home / CONFIG_DIR / 'sources.yaml'} (the feeds you want to follow).")
+    say(f"  3. Run: python {home / 'scripts' / 'agentpodcast.py'} doctor --home {home}")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# doctor
+# --------------------------------------------------------------------------- #
+def probe_feed(url: str, timeout: int = 12) -> tuple[bool, str]:
+    request = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+    except Exception as exc:  # noqa: BLE001 - the point is to report any failure
+        return False, f"{type(exc).__name__}: {exc}"
+    import feedparser
+
+    parsed = feedparser.parse(raw)
+    if parsed.bozo and not parsed.entries:
+        return False, f"unreadable feed: {parsed.bozo_exception}"
+    return True, f"{len(parsed.entries)} entries"
+
+
+def command_doctor(args: argparse.Namespace) -> int:
+    home = resolve_home(args.home)
+    failures = 0
+    say(f"Show: {home}")
+    try:
+        show = load_show(home)
+        ok(f"config/show.yaml · {show['show']['title']!r} · {len(show['hosts'])} host(s)")
+    except ConfigError as exc:
+        fail(str(exc))
+        return 1
+    try:
+        sources = load_sources(home)
+        enabled = [source for source in sources["sources"] if source["enabled"]]
+        projects = [project for project in sources["projects"] if project["enabled"]]
+        if enabled or projects:
+            ok(f"config/sources.yaml · {len(enabled)} feed(s), {len(projects)} project(s)")
+        else:
+            fail("config/sources.yaml has no enabled sources")
+            failures += 1
+    except ConfigError as exc:
+        fail(str(exc))
+        return 1
+
+    for binary in ("ffmpeg", "ffprobe"):
+        if shutil.which(binary):
+            ok(f"{binary} on PATH")
+        else:
+            fail(f"{binary} not found; install ffmpeg")
+            failures += 1
+
+    provider = show["audio"]["provider"]
+    if provider == "edge":
+        try:
+            import edge_tts  # noqa: F401
+
+            ok("edge-tts available")
+        except ImportError:
+            fail("edge-tts is not installed (pip install edge-tts)")
+            failures += 1
+    else:
+        if show["audio"]["command"]:
+            ok("custom TTS command configured")
+        else:
+            fail("audio.provider is `command` but audio.command is empty")
+            failures += 1
+
+    for host in show["hosts"]:
+        ok(f"host {host['name']} · voice {host['voice']}")
+
+    try:
+        (home / OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
+        probe = home / OUTPUT_DIR / ".write-test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        ok(f"{home / OUTPUT_DIR} is writable")
+    except OSError as exc:
+        fail(f"output directory is not writable: {exc}")
+        failures += 1
+
+    free = shutil.disk_usage(home).free / (1024 * 1024)
+    if free >= 200:
+        ok(f"{free:.0f} MB free")
+    else:
+        fail(f"only {free:.0f} MB free; an episode needs a few dozen MB")
+        failures += 1
+
+    if not args.no_probe:
+        for source in enabled:
+            good, detail = probe_feed(source["url"])
+            if good:
+                ok(f"{source['id']} · {detail}")
+            else:
+                fail(f"{source['id']} · {detail}")
+                failures += 1
+
+    say("")
+    if failures:
+        say(f"{failures} problem(s) found.")
+        return 1
+    say("Ready. Run `collect` for the first edition.")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# collect
+# --------------------------------------------------------------------------- #
+def fetch(url: str, tries: int = 3, timeout: int = 20) -> bytes:
+    last: Exception | None = None
+    for attempt in range(tries):
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read()
+        except Exception as exc:  # noqa: BLE001 - retry any network failure
+            last = exc
+            time.sleep(1.5 * (attempt + 1))
+    raise RuntimeError(f"{type(last).__name__}: {last}") from last
+
+
+def command_collect(args: argparse.Namespace) -> int:
+    home = resolve_home(args.home)
+    show = load_show(home)
+    sources_config = load_sources(home)
+    sources = [source for source in sources_config["sources"] if source["enabled"]]
+    projects = [project for project in sources_config["projects"] if project["enabled"]]
+    if not sources and not projects:
+        raise ConfigError("no enabled sources: add feeds to config/sources.yaml")
+
+    hours = args.hours or float(show["edition"]["window_hours"])
+    if args.target:
+        show["edition"]["target_stories"] = args.target
+    now = datetime.now(timezone.utc)
+    edition = args.date or now.astimezone().strftime("%Y-%m-%d")
+    out_dir = home / DATA_DIR / edition
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    socket.setdefaulttimeout(25)
+    raw_items: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        futures: dict[concurrent.futures.Future[list[dict[str, Any]]], dict[str, Any]] = {}
+        for source in sources:
+            futures[pool.submit(lambda s=source: parse_feed(fetch(s["url"]), s, now, hours))] = source
+        for project in projects:
+            url = GITHUB_RELEASES.format(repo=project["repo"])
+            futures[
+                pool.submit(lambda p=project, u=url: parse_github_releases(fetch(u), p, now, hours))
+            ] = project
+        for future in concurrent.futures.as_completed(futures):
+            config = futures[future]
+            try:
+                raw_items.extend(future.result())
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"id": config["id"], "error": str(exc)[:200]})
+                if not args.quiet:
+                    print(f"  ! {config['name']}: {exc}", file=sys.stderr)
+
+    by_url: dict[str, dict[str, Any]] = {}
+    for item in raw_items:
+        by_url.setdefault(item["url"], item)
+    items = list(by_url.values())
+    for item in items:
+        score_item(item, show, now)
+    vetoed = [item for item in items if item.get("vetoed")]
+    items = [item for item in items if not item.get("vetoed")]
+    clusters = cluster_items(items, show)
+    selected = select_stories(clusters, show)
+
+    payload = {
+        "edition": edition,
+        "generated_at": iso(now),
+        "window_hours": hours,
+        "stats": {
+            "feeds": len(sources),
+            "projects": len(projects),
+            "items": len(items),
+            "vetoed": len(vetoed),
+            "errors": len(errors),
+        },
+        "errors": errors,
+        "clusters": clusters,
+        "selected": selected,
+    }
+    (out_dir / "candidates.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (out_dir / "selected.json").write_text(
+        json.dumps(
+            {"edition": edition, "generated_at": iso(now), "selected": selected},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    if args.quiet:
+        say(str(out_dir / "selected.json"))
+        return 0
+
+    say(f"\nEdition {edition} · {hours:g} h window · {len(items)} items from {len(sources)} feeds")
+    if errors:
+        say(f"Sources down: {', '.join(error['id'] for error in errors)}")
+    if vetoed:
+        say(f"Vetoed: {len(vetoed)}")
+    say(f"\nSelection ({len(selected)} stories):\n")
+    for index, story in enumerate(selected, 1):
+        age = f"{story.get('age_hours', '?'):>5} h" if story.get("age_hours") is not None else "  n/a"
+        extra = f" (+{len(story['sources']) - 1})" if len(story["sources"]) > 1 else ""
+        say(f"{index:2}. [{story['score']:6.3f}] {story['topic']:<12} {age}  {story['title'][:76]}{extra}")
+        say(f"     {story['source_name']} · {story['url']}")
+    if args.show_all:
+        chosen = {story["url"] for story in selected}
+        rest = [cluster for cluster in clusters if cluster["url"] not in chosen]
+        say(f"\nDropped ({len(rest)}):\n")
+        for cluster in rest[:30]:
+            say(f"  - [{cluster['score']:6.3f}] {cluster['topic']:<12} {cluster['title'][:80]}")
+    say(f"\nSaved to {out_dir}/")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# brief
+# --------------------------------------------------------------------------- #
+def latest_edition(home: Path) -> str:
+    folders = sorted(
+        path.parent.name for path in (home / DATA_DIR).glob("*/selected.json")
+    )
+    if not folders:
+        raise ConfigError("no editions in data/. Run `collect` first.")
+    return folders[-1]
+
+
+def command_brief(args: argparse.Namespace) -> int:
+    home = resolve_home(args.home)
+    show = load_show(home)
+    edition = args.edition or latest_edition(home)
+    edition_dir = home / DATA_DIR / edition
+    payload = json.loads((edition_dir / "selected.json").read_text(encoding="utf-8"))
+    selected = payload["selected"]
+    extra_parts = []
+    for extra_path in args.extra or []:
+        path = Path(extra_path)
+        if path.exists():
+            extra_parts.append(path.read_text(encoding="utf-8").strip())
+        else:
+            warn(f"extra file not found: {extra_path}")
+    brief = render_brief(show, edition, selected, "\n\n".join(extra_parts))
+    target = edition_dir / "brief.md"
+    target.write_text(brief, encoding="utf-8")
+    say(str(target))
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# check
+# --------------------------------------------------------------------------- #
+def command_check(args: argparse.Namespace) -> int:
+    home = resolve_home(args.home)
+    show = load_show(home)
+    script = Path(args.script)
+    if not script.exists():
+        raise ConfigError(f"script not found: {script}")
+    if args.sources:
+        payload = json.loads(Path(args.sources).read_text(encoding="utf-8"))
+        sources = {int(key): value for key, value in payload.items()}
+    else:
+        edition = args.edition or latest_edition(home)
+        sources = load_source_map(home / DATA_DIR / edition)
+    report = validate_script(script.read_text(encoding="utf-8"), show, sources, strict=args.strict)
+
+    say(f"Script: {script}")
+    say(
+        f"Blocks: {len(report['blocks'])} · words: {report['words']} · "
+        f"~{report['minutes']} min · sources cited: {len(report['used'])}"
+    )
+    metadata = report["meta"]
+    if metadata.get("subtitle"):
+        say(f"Subtitle: {metadata['subtitle']}")
+    if report["warnings"]:
+        say("\nWarnings:")
+        for warning in report["warnings"]:
+            say(f"  - {warning}")
+    if report["errors"]:
+        say("\nErrors:")
+        for error in report["errors"]:
+            say(f"  - {error}")
+    if report["unused"]:
+        say(f"\nSources not used (normal for filler): {report['unused']}")
+    say("")
+    if report["ok"]:
+        say("OK: the script is ready.")
+        return 0
+    say("The script is not ready.")
+    return 1
+
+
+# --------------------------------------------------------------------------- #
+# render
+# --------------------------------------------------------------------------- #
+def command_render(args: argparse.Namespace) -> int:
+    from audio import render
+
+    home = resolve_home(args.home)
+    show = load_show(home)
+    script = Path(args.script)
+    if not script.exists():
+        raise ConfigError(f"script not found: {script}")
+    result = render(home, show, script, Path(args.out) if args.out else None, dry_run=args.dry_run)
+    if result.get("dry_run"):
+        return 0
+    say("")
+    say(f"Episode: {result['title']}")
+    say(f"Audio:   {result['path']} ({result['duration'] / 60:.1f} min)")
+    say(f"Sources: {result['sources']}")
+    say("")
+    say("Send the mp3 with your messaging tool, then the sources file as a separate message.")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# voices
+# --------------------------------------------------------------------------- #
+def command_voices(args: argparse.Namespace) -> int:
+    try:
+        import edge_tts
+    except ImportError:
+        raise ConfigError("edge-tts is not installed (pip install edge-tts)")
+    voices = asyncio.run(edge_tts.list_voices())
+    prefix = (args.locale or "").casefold()
+    rows = [
+        voice
+        for voice in voices
+        if not prefix
+        or str(voice.get("Locale", "")).casefold().startswith(prefix)
+        or prefix in str(voice.get("ShortName", "")).casefold()
+    ]
+    if not rows:
+        say(f"No voices found for locale {args.locale!r}.")
+        return 1
+    say(f"{'ShortName':<32} {'Gender':<8} Locale")
+    for voice in sorted(rows, key=lambda item: str(item.get("ShortName", ""))):
+        say(f"{voice.get('ShortName', ''):<32} {voice.get('Gender', ''):<8} {voice.get('Locale', '')}")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# state
+# --------------------------------------------------------------------------- #
+def command_state(args: argparse.Namespace) -> int:
+    home = resolve_home(args.home)
+    ledger = load_ledger(home)
+    if not ledger:
+        say("No episodes yet.")
+        return 0
+    say(f"{'Edition':<12} Episode")
+    for edition, number in sorted(ledger.items()):
+        say(f"{edition:<12} #{number}")
+    say(f"\nNext free number: #{max(ledger.values()) + 1}")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# Parser
+# --------------------------------------------------------------------------- #
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="agentpodcast",
+        description="Turn RSS feeds into a personal podcast, written by an agent.",
+    )
+    parser.add_argument("--version", action="version", version=f"agentpodcast {VERSION}")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    init = subparsers.add_parser("init", help="create a show directory from the templates")
+    init.add_argument("--home", help="show directory (default: ~/Podcasts/my-show)")
+    init.add_argument("--force", action="store_true", help="overwrite existing files, including config")
+    init.add_argument("--update", action="store_true", help="refresh scripts and templates; leave config untouched")
+    init.set_defaults(func=command_init)
+
+    doctor = subparsers.add_parser("doctor", help="check the show before running an edition")
+    doctor.add_argument("--home")
+    doctor.add_argument("--no-probe", action="store_true", help="do not fetch the feeds")
+    doctor.set_defaults(func=command_doctor)
+
+    collect = subparsers.add_parser("collect", help="fetch and select stories")
+    collect.add_argument("--home")
+    collect.add_argument("--hours", type=float, help="freshness window in hours")
+    collect.add_argument("--target", type=int, help="number of stories to select")
+    collect.add_argument("--date", help="edition label (YYYY-MM-DD, default: today)")
+    collect.add_argument("--show-all", action="store_true", help="also print dropped stories")
+    collect.add_argument("--quiet", action="store_true", help="only print the output path")
+    collect.set_defaults(func=command_collect)
+
+    brief = subparsers.add_parser("brief", help="write the dossier for the writer")
+    brief.add_argument("--home")
+    brief.add_argument("--edition")
+    brief.add_argument("--extra", action="append", help="markdown file with extra context (repeatable)")
+    brief.set_defaults(func=command_brief)
+
+    check = subparsers.add_parser("check", help="validate a script before rendering")
+    check.add_argument("script")
+    check.add_argument("--home")
+    check.add_argument("--edition")
+    check.add_argument("--sources", help="custom JSON map of source id to story")
+    check.add_argument("--strict", action="store_true", help="warnings also fail")
+    check.set_defaults(func=command_check)
+
+    render = subparsers.add_parser("render", help="synthesise and assemble the mp3")
+    render.add_argument("script")
+    render.add_argument("--home")
+    render.add_argument("--out")
+    render.add_argument("--dry-run", action="store_true", help="list segments without synthesising")
+    render.set_defaults(func=command_render)
+
+    voices = subparsers.add_parser("voices", help="list Edge voices for a locale")
+    voices.add_argument("--locale", help="locale prefix, e.g. en-GB or de")
+    voices.set_defaults(func=command_voices)
+
+    state = subparsers.add_parser("state", help="show the episode ledger")
+    state.add_argument("--home")
+    state.set_defaults(func=command_state)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args))
+    except (ConfigError, RuntimeError, FileNotFoundError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

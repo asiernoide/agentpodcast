@@ -1,0 +1,1109 @@
+"""Core logic for Agent Podcast.
+
+Everything here is deterministic: configuration, feed parsing, scoring,
+clustering, selection, the dossier, the script format and its checks.
+No model is called from this module.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import math
+import re
+import unicodedata
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+import feedparser
+import yaml
+
+VERSION = "0.1.0"
+
+CONFIG_DIR = "config"
+DATA_DIR = "data"
+OUTPUT_DIR = "output"
+STATE_DIR = "state"
+CACHE_DIR = "cache"
+
+DEFAULT_HALF_LIFE_HOURS = 18.0
+DEFAULT_UNDATED_PENALTY = 0.5
+CLUSTER_THRESHOLD = 0.55
+
+# A compact multilingual stop list. It is not a language model: it only keeps
+# common glue words out of the title-similarity score, whatever the show language.
+STOPWORDS = {
+    "the", "and", "for", "with", "from", "this", "that", "has", "have", "will",
+    "are", "was", "were", "its", "his", "her", "their", "after", "over", "into",
+    "than", "how", "why", "what", "who", "new", "says", "said", "about",
+    "los", "las", "una", "unos", "unas", "del", "para", "que", "por", "con",
+    "como", "mas", "pero", "sus", "este", "esta", "estos", "estas", "sobre",
+    "entre", "cuando", "onde", "dos", "das", "uma", "não", "nao", "com", "para",
+    "les", "des", "une", "dans", "pour", "avec", "sur", "pas", "plus", "aux",
+    "degli", "della", "delle", "con", "per", "che", "non", "una", "del",
+    "der", "die", "das", "und", "mit", "von", "für", "fur", "ist", "sind",
+    "nicht", "auf", "ein", "eine", "einer", "auch", "nach", "bei",
+}
+
+TRACKING_KEYS = re.compile(
+    r"^(utm_[a-z]+|fbclid|gclid|mc_cid|mc_eid|igshid|ref_src|ref_url)$",
+    re.I,
+)
+TAG_RE = re.compile(r"<[^>]+>")
+SPACE_RE = re.compile(r"\s+")
+ENTITY_RE = re.compile(r"&[a-zA-Z]+;|&#\d+;")
+WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
+FIGURE_RE = re.compile(
+    r"(?<![\w.])"
+    r"(?P<num>\d{1,3}(?:[.,\s']\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
+    r"(?P<unit>\s?%|\s?(?:million|billion|thousand|bn|m|k)\b)?",
+    re.I,
+)
+SPEAKER_TOKEN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}$")
+
+
+class ConfigError(ValueError):
+    """A configuration file is missing something or has a wrong type."""
+
+
+class FeedError(RuntimeError):
+    """A feed could not be fetched or parsed."""
+
+
+# --------------------------------------------------------------------------- #
+# Files and configuration
+# --------------------------------------------------------------------------- #
+def load_yaml(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        raise ConfigError(f"missing file: {path}")
+    try:
+        with path.open(encoding="utf-8") as fh:
+            data = yaml.safe_load(fh) or {}
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path}: the top level must be a mapping")
+    return data
+
+
+def _require(mapping: dict[str, Any], key: str, where: str) -> Any:
+    if key not in mapping or mapping[key] in (None, ""):
+        raise ConfigError(f"{where}: missing `{key}`")
+    return mapping[key]
+
+
+def _as_str(value: Any, where: str, default: str | None = None) -> str:
+    if value is None:
+        if default is None:
+            raise ConfigError(f"{where}: expected a string")
+        return default
+    if not isinstance(value, str):
+        raise ConfigError(f"{where}: expected a string, got {type(value).__name__}")
+    return value
+
+
+def _as_int(value: Any, where: str, default: int) -> int:
+    if value is None:
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"{where}: expected an integer, got {value!r}") from exc
+
+
+def _as_float(value: Any, where: str, default: float) -> float:
+    if value is None:
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"{where}: expected a number, got {value!r}") from exc
+
+
+def validate_show(data: dict[str, Any]) -> dict[str, Any]:
+    """Normalise show.yaml and fail with an actionable message."""
+    show_raw = data.get("show")
+    if not isinstance(show_raw, dict):
+        raise ConfigError("show.yaml: missing the `show:` block")
+    title = _as_str(_require(show_raw, "title", "show"), "show.title").strip()
+    if not title:
+        raise ConfigError("show.title: cannot be empty")
+    language = _as_str(show_raw.get("language"), "show.language", "en").strip()
+    if not language:
+        raise ConfigError("show.language: cannot be empty")
+
+    edition_raw = data.get("edition") or {}
+    if not isinstance(edition_raw, dict):
+        raise ConfigError("show.yaml: `edition:` must be a mapping")
+    window_hours = _as_float(edition_raw.get("window_hours"), "edition.window_hours", 36.0)
+    if window_hours <= 0:
+        raise ConfigError("edition.window_hours: must be greater than 0")
+    target_stories = _as_int(edition_raw.get("target_stories"), "edition.target_stories", 8)
+    if target_stories < 1:
+        raise ConfigError("edition.target_stories: must be at least 1")
+    max_per_source = _as_int(edition_raw.get("max_per_source"), "edition.max_per_source", 2)
+    if max_per_source < 1:
+        raise ConfigError("edition.max_per_source: must be at least 1")
+
+    hosts_raw = data.get("hosts")
+    if not isinstance(hosts_raw, list) or not hosts_raw:
+        raise ConfigError("show.yaml: `hosts:` must contain at least one host")
+    if len(hosts_raw) > 3:
+        raise ConfigError("show.yaml: at most three hosts are supported")
+    hosts: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    for index, host in enumerate(hosts_raw, 1):
+        where = f"hosts[{index}]"
+        if not isinstance(host, dict):
+            raise ConfigError(f"{where}: must be a mapping")
+        name = _as_str(_require(host, "name", where), f"{where}.name").strip()
+        if not SPEAKER_TOKEN_RE.match(name):
+            raise ConfigError(
+                f"{where}.name: use one word with letters, digits, `-` or `_` "
+                f"(it becomes the script label), got {name!r}"
+            )
+        if name.casefold() in seen_names:
+            raise ConfigError(f"{where}.name: duplicate host name {name!r}")
+        seen_names.add(name.casefold())
+        voice = _as_str(_require(host, "voice", where), f"{where}.voice").strip()
+        hosts.append(
+            {
+                "name": name,
+                "voice": voice,
+                "rate": _as_str(host.get("rate"), f"{where}.rate", "+0%"),
+                "pitch": _as_str(host.get("pitch"), f"{where}.pitch", "+0Hz"),
+                "brief": _as_str(host.get("brief"), f"{where}.brief", "").strip(),
+            }
+        )
+
+    topics_raw = data.get("topics") or {}
+    if not isinstance(topics_raw, dict) or not topics_raw:
+        raise ConfigError("show.yaml: `topics:` must define at least one topic")
+    topics: dict[str, dict[str, Any]] = {}
+    for name, cfg in topics_raw.items():
+        if not isinstance(cfg, dict):
+            raise ConfigError(f"topics.{name}: must be a mapping")
+        keywords = cfg.get("keywords") or []
+        if not isinstance(keywords, list):
+            raise ConfigError(f"topics.{name}.keywords: must be a list")
+        topics[str(name)] = {
+            "weight": _as_float(cfg.get("weight"), f"topics.{name}.weight", 0.5),
+            "quota": _as_int(cfg.get("quota"), f"topics.{name}.quota", target_stories),
+            "keywords": [str(word).strip() for word in keywords if str(word).strip()],
+        }
+
+    scoring_raw = data.get("scoring") or {}
+    if not isinstance(scoring_raw, dict):
+        raise ConfigError("show.yaml: `scoring:` must be a mapping")
+    penalties = scoring_raw.get("penalties") or []
+    if not isinstance(penalties, list):
+        raise ConfigError("scoring.penalties: must be a list")
+    families = scoring_raw.get("families") or []
+    if not isinstance(families, list):
+        raise ConfigError("scoring.families: must be a list")
+    scoring = {
+        "impact_words": [str(w) for w in (scoring_raw.get("impact_words") or [])],
+        "impact_step": _as_float(scoring_raw.get("impact_step"), "scoring.impact_step", 0.25),
+        "impact_cap": _as_float(scoring_raw.get("impact_cap"), "scoring.impact_cap", 1.8),
+        "interest_step": _as_float(scoring_raw.get("interest_step"), "scoring.interest_step", 0.3),
+        "interest_cap": _as_float(scoring_raw.get("interest_cap"), "scoring.interest_cap", 2.2),
+        "corroboration_step": _as_float(
+            scoring_raw.get("corroboration_step"), "scoring.corroboration_step", 0.15
+        ),
+        "corroboration_cap": _as_float(
+            scoring_raw.get("corroboration_cap"), "scoring.corroboration_cap", 1.45
+        ),
+        "penalties": penalties,
+        "families": families,
+        "vetoes": [str(w) for w in (scoring_raw.get("vetoes") or [])],
+        "undated_penalty": _as_float(
+            scoring_raw.get("undated_penalty"), "scoring.undated_penalty", DEFAULT_UNDATED_PENALTY
+        ),
+    }
+
+    audio_raw = data.get("audio") or {}
+    if not isinstance(audio_raw, dict):
+        raise ConfigError("show.yaml: `audio:` must be a mapping")
+    provider = _as_str(audio_raw.get("provider"), "audio.provider", "edge").strip().lower()
+    if provider not in {"edge", "command"}:
+        raise ConfigError("audio.provider: use `edge` or `command`")
+    command = audio_raw.get("command") or []
+    if provider == "command":
+        if not isinstance(command, list) or not command:
+            raise ConfigError(
+                "audio.command: with provider `command`, give an argv list such as "
+                '["say", "-v", "{voice}", "-o", "{out}", "{text}"]'
+            )
+        command = [str(part) for part in command]
+    else:
+        command = []
+
+    return {
+        "version": _as_int(data.get("version"), "version", 1),
+        "show": {
+            "title": title,
+            "language": language,
+            "timezone": _as_str(show_raw.get("timezone"), "show.timezone", "UTC"),
+            "target_words": _as_int(show_raw.get("target_words"), "show.target_words", 1500),
+            "style": _as_str(show_raw.get("style"), "show.style", "").strip(),
+        },
+        "edition": {
+            "window_hours": window_hours,
+            "half_life_hours": _as_float(
+                edition_raw.get("half_life_hours"), "edition.half_life_hours", DEFAULT_HALF_LIFE_HOURS
+            ),
+            "target_stories": target_stories,
+            "max_per_source": max_per_source,
+        },
+        "hosts": hosts,
+        "topics": topics,
+        "scoring": scoring,
+        "audio": {
+            "provider": provider,
+            "command": command,
+            "line_pause_ms": _as_int(audio_raw.get("line_pause_ms"), "audio.line_pause_ms", 420),
+            "block_pause_ms": _as_int(audio_raw.get("block_pause_ms"), "audio.block_pause_ms", 1000),
+            "loudness": _as_float(audio_raw.get("loudness"), "audio.loudness", -16.0),
+            "replacements": {
+                str(key): str(value) for key, value in (audio_raw.get("replacements") or {}).items()
+            },
+        },
+    }
+
+
+def load_show(home: Path) -> dict[str, Any]:
+    return validate_show(load_yaml(home / CONFIG_DIR / "show.yaml"))
+
+
+def validate_sources(data: dict[str, Any]) -> dict[str, Any]:
+    sources = data.get("sources") or []
+    projects = data.get("projects") or []
+    if not isinstance(sources, list) or not isinstance(projects, list):
+        raise ConfigError("sources.yaml: `sources` and `projects` must be lists")
+    clean_sources = []
+    seen_ids: set[str] = set()
+    for index, source in enumerate(sources, 1):
+        where = f"sources[{index}]"
+        if not isinstance(source, dict):
+            raise ConfigError(f"{where}: must be a mapping")
+        source_id = _as_str(_require(source, "id", where), f"{where}.id").strip()
+        if source_id in seen_ids:
+            raise ConfigError(f"{where}.id: duplicate id {source_id!r}")
+        seen_ids.add(source_id)
+        clean_sources.append(
+            {
+                "id": source_id,
+                "name": _as_str(source.get("name"), f"{where}.name", source_id).strip(),
+                "url": _as_str(_require(source, "url", where), f"{where}.url").strip(),
+                "topic": _as_str(source.get("topic"), f"{where}.topic", "news").strip(),
+                "weight": _as_float(source.get("weight"), f"{where}.weight", 1.0),
+                "enabled": bool(source.get("enabled", True)),
+                "exclude": [str(w) for w in (source.get("exclude") or [])],
+                "url_exclude": [str(w) for w in (source.get("url_exclude") or [])],
+            }
+        )
+    clean_projects = []
+    for index, project in enumerate(projects, 1):
+        where = f"projects[{index}]"
+        if not isinstance(project, dict):
+            raise ConfigError(f"{where}: must be a mapping")
+        repo = _as_str(_require(project, "repo", where), f"{where}.repo").strip()
+        repo_id = _as_str(project.get("id"), f"{where}.id", repo.replace("/", "-"))
+        clean_projects.append(
+            {
+                "id": repo_id,
+                "name": _as_str(project.get("name"), f"{where}.name", repo),
+                "repo": repo,
+                "topic": _as_str(project.get("topic"), f"{where}.topic", "news").strip(),
+                "weight": _as_float(project.get("weight"), f"{where}.weight", 1.0),
+                "enabled": bool(project.get("enabled", True)),
+                "stable_only": bool(project.get("stable_only", True)),
+                "max_age_days": _as_int(project.get("max_age_days"), f"{where}.max_age_days", 45),
+            }
+        )
+    return {"sources": clean_sources, "projects": clean_projects}
+
+
+def load_sources(home: Path) -> dict[str, Any]:
+    return validate_sources(load_yaml(home / CONFIG_DIR / "sources.yaml"))
+
+
+# --------------------------------------------------------------------------- #
+# Text
+# --------------------------------------------------------------------------- #
+def clean_html(raw: str | None, limit: int = 600) -> str:
+    """Strip tags and entities, collapse whitespace and cut on a word boundary."""
+    if not raw:
+        return ""
+    text = TAG_RE.sub(" ", raw)
+    text = html.unescape(html.unescape(text))
+    text = ENTITY_RE.sub(" ", text)
+    text = SPACE_RE.sub(" ", text).strip()
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0].rstrip(",.;:") + "..."
+    return text
+
+
+def fold(text: str) -> str:
+    """Case-fold and normalise compatibility forms without dropping accents."""
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def strip_accents(text: str) -> str:
+    return "".join(
+        char for char in unicodedata.normalize("NFD", text) if unicodedata.category(char) != "Mn"
+    )
+
+
+def tokens(text: str) -> set[str]:
+    """Word tokens, with character bigrams for scripts that do not use spaces."""
+    folded = fold(text)
+    words = [word for word in WORD_RE.findall(folded) if len(word) > 2 and word not in STOPWORDS]
+    result = set(words)
+    if len(words) < 3:
+        compact = SPACE_RE.sub("", folded)
+        if len(compact) >= 6:
+            result.update(compact[index : index + 2] for index in range(len(compact) - 1))
+    return result
+
+
+def matches(text: str, phrase: str) -> bool:
+    """Whole-word match, case- and accent-insensitive. Substring for CJK."""
+    haystack = strip_accents(fold(text))
+    needle = strip_accents(fold(phrase)).strip()
+    if not needle:
+        return False
+    if re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", needle):
+        return needle in haystack
+    return re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", haystack) is not None
+
+
+def canonical_url(url: str) -> str:
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+    url = (url or "").strip()
+    parts = urlsplit(url)
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if not TRACKING_KEYS.match(key)
+    ]
+    path = parts.path
+    if path.endswith("/") and path != "/":
+        path = path[:-1]
+    return urlunsplit((parts.scheme, parts.netloc, path, urlencode(query, doseq=True), ""))
+
+
+def parse_date(entry: Any) -> datetime | None:
+    for key in ("published_parsed", "updated_parsed", "created_parsed"):
+        value = entry.get(key)
+        if value:
+            try:
+                return datetime(*value[:6], tzinfo=timezone.utc)
+            except (TypeError, ValueError):
+                continue
+    for key in ("published", "updated", "created"):
+        value = entry.get(key)
+        if not value:
+            continue
+        try:
+            from email.utils import parsedate_to_datetime
+
+            parsed = parsedate_to_datetime(str(value))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.astimezone(timezone.utc)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return None
+
+
+def iso(value: datetime | None) -> str | None:
+    return value.astimezone(timezone.utc).isoformat(timespec="seconds") if value else None
+
+
+def slugify(value: str) -> str:
+    value = fold(value)
+    value = "".join(char if char.isalnum() else "-" for char in value)
+    value = re.sub(r"-+", "-", value).strip("-")
+    return value or "episode"
+
+
+# --------------------------------------------------------------------------- #
+# Feeds
+# --------------------------------------------------------------------------- #
+def entry_summary(entry: Any) -> str:
+    for key in ("summary", "description"):
+        if entry.get(key):
+            return clean_html(str(entry.get(key)))
+    content = entry.get("content")
+    if content:
+        try:
+            return clean_html(str(content[0].get("value", "")))
+        except (IndexError, AttributeError):
+            pass
+    return ""
+
+
+def entry_link(entry: Any) -> str:
+    link = entry.get("link")
+    if not link:
+        links = entry.get("links") or [{}]
+        link = links[0].get("href", "")
+    return canonical_url(str(link or ""))
+
+
+def parse_feed(
+    raw: bytes,
+    source: dict[str, Any],
+    now: datetime,
+    window_hours: float,
+) -> list[dict[str, Any]]:
+    """Parse one feed and return the items that survive the source filters."""
+    parsed = feedparser.parse(raw)
+    if parsed.bozo and not parsed.entries:
+        raise FeedError(f"unreadable feed: {parsed.bozo_exception}")
+    excludes = [str(word).casefold() for word in source.get("exclude", [])]
+    url_excludes = [str(word).casefold() for word in source.get("url_exclude", [])]
+    items: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for entry in parsed.entries:
+        title = clean_html(str(entry.get("title", "")), limit=300)
+        if not title:
+            continue
+        url = entry_link(entry)
+        if not url or url in seen_urls:
+            continue
+        if any(fragment in url.casefold() for fragment in url_excludes):
+            continue
+        seen_urls.add(url)
+        summary = entry_summary(entry)
+        haystack = fold(f"{title} {summary}")
+        if any(word in haystack for word in excludes):
+            continue
+        published = parse_date(entry)
+        if published is not None:
+            age_hours = (now - published).total_seconds() / 3600.0
+            if age_hours > window_hours:
+                continue
+        items.append(
+            {
+                "title": title,
+                "url": url,
+                "summary": summary,
+                "ts": iso(published),
+                "source_id": source["id"],
+                "source_name": source["name"],
+                "source_weight": float(source.get("weight", 1.0)),
+                "topic": source.get("topic", "news"),
+                "kind": "rss",
+            }
+        )
+    return items
+
+
+def parse_github_releases(
+    raw: bytes,
+    project: dict[str, Any],
+    now: datetime,
+    window_hours: float,
+) -> list[dict[str, Any]]:
+    parsed = feedparser.parse(raw)
+    if not parsed.entries:
+        return []
+    max_age = min(float(project.get("max_age_days", 45)) * 24, window_hours)
+    stable_only = bool(project.get("stable_only", True))
+    unstable = re.compile(r"pre-?release|alpha|beta|\brc\b|nightly|snapshot", re.I)
+    items: list[dict[str, Any]] = []
+    for entry in parsed.entries[:5]:
+        title = clean_html(str(entry.get("title", "")), limit=200)
+        if not title or (stable_only and unstable.search(title)):
+            continue
+        published = parse_date(entry)
+        if published is None:
+            continue
+        if (now - published).total_seconds() / 3600.0 > max_age:
+            continue
+        items.append(
+            {
+                "title": f"{project['name']}: {title}",
+                "url": canonical_url(str(entry.get("link", ""))),
+                "summary": clean_html(str(entry.get("summary", "")), limit=400)
+                or f"New release of {project['name']}.",
+                "ts": iso(published),
+                "source_id": project["id"],
+                "source_name": f"GitHub · {project['name']}",
+                "source_weight": float(project.get("weight", 1.0)),
+                "topic": project.get("topic", "news"),
+                "kind": "github",
+            }
+        )
+    return items
+
+
+# --------------------------------------------------------------------------- #
+# Scoring and selection
+# --------------------------------------------------------------------------- #
+def matched_keywords(text: str, topic_cfg: dict[str, Any]) -> list[str]:
+    found = [word for word in topic_cfg.get("keywords", []) if matches(text, word)]
+    return sorted(set(found), key=str.casefold)
+
+
+def penalty_factor(text: str, scoring: dict[str, Any]) -> tuple[float, list[str]]:
+    factor = 1.0
+    hits: list[str] = []
+    for rule in scoring.get("penalties", []):
+        if not isinstance(rule, dict):
+            continue
+        for word in rule.get("words", []):
+            if matches(text, str(word)):
+                factor *= float(rule.get("factor", 1.0))
+                hits.append(str(word))
+    return factor, sorted(set(hits))
+
+
+def score_item(item: dict[str, Any], show: dict[str, Any], now: datetime) -> dict[str, Any]:
+    topic_cfg = show["topics"].get(item["topic"], {})
+    topic_weight = float(topic_cfg.get("weight", 0.5))
+    scoring = show["scoring"]
+
+    published = datetime.fromisoformat(item["ts"]) if item.get("ts") else None
+    if published is None:
+        age_hours = None
+        freshness = float(scoring.get("undated_penalty", DEFAULT_UNDATED_PENALTY))
+    else:
+        age_hours = max(0.0, (now - published).total_seconds() / 3600.0)
+        half_life = float(show["edition"].get("half_life_hours", DEFAULT_HALF_LIFE_HOURS))
+        freshness = math.pow(0.5, age_hours / half_life)
+
+    text = f"{item['title']} {item.get('summary', '')}"
+    interests = matched_keywords(text, topic_cfg)
+    interest_boost = min(
+        1.0 + float(scoring.get("interest_step", 0.3)) * len(interests),
+        float(scoring.get("interest_cap", 2.2)),
+    )
+    impact_hits = [word for word in scoring.get("impact_words", []) if matches(text, word)]
+    impact_boost = min(
+        1.0 + float(scoring.get("impact_step", 0.25)) * len(set(impact_hits)),
+        float(scoring.get("impact_cap", 1.8)),
+    )
+    penalty, penalty_hits = penalty_factor(text, scoring)
+    item["vetoed"] = any(matches(text, word) for word in scoring.get("vetoes", []))
+    item["age_hours"] = round(age_hours, 1) if age_hours is not None else None
+    item["interests_matched"] = interests
+    item["impact_hits"] = sorted(set(impact_hits))
+    item["penalty_hits"] = penalty_hits
+    item["score"] = round(
+        float(item.get("source_weight", 1.0)) * topic_weight * freshness * interest_boost * impact_boost * penalty,
+        4,
+    )
+    return item
+
+
+def jaccard(left: set[str], right: set[str]) -> float:
+    if not left or not right:
+        return 0.0
+    return len(left & right) / len(left | right)
+
+
+def cluster_items(
+    items: Iterable[dict[str, Any]],
+    show: dict[str, Any],
+    threshold: float = CLUSTER_THRESHOLD,
+) -> list[dict[str, Any]]:
+    scoring = show["scoring"]
+    clusters: list[dict[str, Any]] = []
+    for item in sorted(items, key=lambda entry: entry["score"], reverse=True):
+        item_tokens = tokens(item["title"])
+        placed = False
+        for cluster in clusters:
+            if item["source_id"] == cluster["source_id"]:
+                continue
+            if jaccard(item_tokens, cluster["title_tokens"]) >= threshold:
+                cluster["items"].append(item)
+                cluster["sources"].add(item["source_name"])
+                cluster["links"].append({"source": item["source_name"], "url": item["url"]})
+                placed = True
+                break
+        if not placed:
+            clusters.append(
+                {
+                    "topic": item["topic"],
+                    "title": item["title"],
+                    "url": item["url"],
+                    "source_id": item["source_id"],
+                    "source_name": item["source_name"],
+                    "ts": item.get("ts"),
+                    "summary": item.get("summary", ""),
+                    "score": item["score"],
+                    "title_tokens": item_tokens,
+                    "items": [item],
+                    "sources": {item["source_name"]},
+                    "links": [{"source": item["source_name"], "url": item["url"]}],
+                }
+            )
+    for cluster in clusters:
+        best = max(cluster["items"], key=lambda entry: entry["score"])
+        cluster["title"] = best["title"]
+        cluster["url"] = best["url"]
+        cluster["summary"] = best.get("summary", "")
+        cluster["ts"] = best.get("ts")
+        cluster["age_hours"] = best.get("age_hours")
+        cluster["source_name"] = best["source_name"]
+        cluster["interests_matched"] = sorted(
+            {word for item in cluster["items"] for word in item.get("interests_matched", [])}
+        )
+        cluster["penalty_hits"] = sorted(
+            {word for item in cluster["items"] for word in item.get("penalty_hits", [])}
+        )
+        cluster["sources"] = sorted(cluster["sources"])
+        corroboration = min(
+            1.0 + float(scoring.get("corroboration_step", 0.15)) * (len(cluster["sources"]) - 1),
+            float(scoring.get("corroboration_cap", 1.45)),
+        )
+        cluster["corroboration"] = round(corroboration, 3)
+        cluster["score"] = round(max(item["score"] for item in cluster["items"]) * corroboration, 4)
+        cluster.pop("title_tokens", None)
+    return sorted(clusters, key=lambda entry: entry["score"], reverse=True)
+
+
+def select_stories(clusters: list[dict[str, Any]], show: dict[str, Any]) -> list[dict[str, Any]]:
+    topics = show["topics"]
+    edition = show["edition"]
+    target = int(edition["target_stories"])
+    max_per_source = int(edition["max_per_source"])
+    families = show["scoring"].get("families", [])
+    family_limits: dict[str, int] = {}
+    for family in families:
+        if isinstance(family, dict) and family.get("name"):
+            family_limits[str(family["name"])] = int(family.get("max", 1))
+
+    def family_of(cluster: dict[str, Any]) -> str | None:
+        text = f"{cluster['title']} {cluster.get('summary', '')}"
+        for family in families:
+            if isinstance(family, dict) and any(
+                matches(text, str(word)) for word in family.get("words", [])
+            ):
+                return str(family["name"])
+        return None
+
+    selected: list[dict[str, Any]] = []
+    used: set[int] = set()
+    per_source: Counter[str] = Counter()
+    per_topic: Counter[str] = Counter()
+    per_family: Counter[str] = Counter()
+
+    def can_take(cluster: dict[str, Any]) -> bool:
+        if id(cluster) in used:
+            return False
+        if per_source[cluster["source_name"]] >= max_per_source:
+            return False
+        quota = int(topics.get(cluster["topic"], {}).get("quota", target))
+        if per_topic[cluster["topic"]] >= quota:
+            return False
+        family = family_of(cluster)
+        if family is not None and per_family[family] >= family_limits.get(family, 1):
+            return False
+        return True
+
+    def take(cluster: dict[str, Any]) -> None:
+        used.add(id(cluster))
+        per_source[cluster["source_name"]] += 1
+        per_topic[cluster["topic"]] += 1
+        family = family_of(cluster)
+        cluster["family"] = family
+        if family is not None:
+            per_family[family] += 1
+        selected.append(cluster)
+
+    for topic, _cfg in sorted(topics.items(), key=lambda pair: float(pair[1].get("weight", 0)), reverse=True):
+        quota = int(topics[topic].get("quota", target))
+        if quota <= 0:
+            continue
+        for cluster in clusters:
+            if per_topic[topic] >= quota:
+                break
+            if cluster["topic"] == topic and can_take(cluster):
+                take(cluster)
+    for cluster in clusters:
+        if len(selected) >= target:
+            break
+        if can_take(cluster):
+            take(cluster)
+    return sorted(selected, key=lambda entry: entry["score"], reverse=True)
+
+
+# --------------------------------------------------------------------------- #
+# Dossier
+# --------------------------------------------------------------------------- #
+def _fmt_age(hours: float | None) -> str:
+    if hours is None:
+        return "undated"
+    if hours < 1:
+        return "less than 1 h old"
+    if hours < 24:
+        return f"{hours:.0f} h old"
+    return f"{hours / 24:.1f} days old"
+
+
+def render_brief(
+    show: dict[str, Any],
+    edition: str,
+    selected: list[dict[str, Any]],
+    extra: str = "",
+) -> str:
+    host_names = " / ".join(host["name"] for host in show["hosts"])
+    minutes = show["show"]["target_words"] / 150
+    unit = "minute" if round(minutes) == 1 else "minutes"
+    lines = [
+        f"# {show['show']['title']} · {edition}",
+        "",
+        f"Write the script in **{show['show']['language']}**. Target: about "
+        f"{show['show']['target_words']} words (roughly {minutes:.0f} {unit} at 150 words per minute).",
+        "",
+        "This is raw material, not a finished script. The editorial judgement is yours: "
+        "drop any story that does not deserve a place, and say less rather than fill.",
+        "",
+    ]
+    if show["show"].get("style"):
+        lines += ["## Editorial brief", "", show["show"]["style"], ""]
+    lines += ["## Script format", ""]
+    example = [
+        "```markdown",
+        "---",
+        f"edition: {edition}",
+        "subtitle: A short title, 2-6 words",
+        "---",
+        "",
+        "## 01 · A block title",
+        f"{show['hosts'][0]['name'].upper()}: First line.",
+    ]
+    if len(show["hosts"]) > 1:
+        example.append(f"{show['hosts'][-1]['name'].upper()}: Reply.")
+    example += ["[Sources: 1, 4]", "```", ""]
+    lines += example
+    lines += [
+        f"- Speaker labels are the host names in capitals: {host_names}.",
+        "- End every block with `[Sources: 1, 4]` using the ids below. Use `[Sources: -]` only "
+        "for blocks that cite nothing (opening, closing).",
+        "- Every number in the script must appear in the summary of a source cited in that block. "
+        "If a figure is not there, verify it yourself or leave it out.",
+        "- Do not invent names, quotes, dates or figures. Do not turn the episode into ad copy.",
+        "",
+        "## Stories available",
+        "",
+        "| id | topic | age | headline | source |",
+        "|----|-------|-----|----------|--------|",
+    ]
+    for index, story in enumerate(selected, 1):
+        title = str(story["title"]).replace("|", "·")
+        lines.append(
+            f"| {index} | {story['topic']} | {_fmt_age(story.get('age_hours'))} | {title} | "
+            f"{story['source_name']} |"
+        )
+    lines.append("")
+    for index, story in enumerate(selected, 1):
+        lines += [
+            f"### [{index}] {story['title']}",
+            "",
+            f"- Source: {story['source_name']} ({story.get('ts') or 'undated'})",
+            f"- Link: {story['url']}",
+        ]
+        if len(story.get("sources", [])) > 1:
+            lines.append(f"- Also covered by: {', '.join(story['sources'][1:])}")
+        if story.get("interests_matched"):
+            lines.append(f"- Keywords: {', '.join(story['interests_matched'])}")
+        lines += ["", story.get("summary") or "(no summary in the feed; open the link if it matters)", ""]
+    if extra.strip():
+        lines += ["## Additional context", "", extra.strip(), ""]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+# --------------------------------------------------------------------------- #
+# Script format and checks
+# --------------------------------------------------------------------------- #
+class ScriptError(ValueError):
+    """The script cannot be parsed at all."""
+
+
+def split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
+    if not text.startswith("---"):
+        return {}, text
+    parts = text.split("---", 2)
+    if len(parts) < 3:
+        return {}, text
+    try:
+        meta = yaml.safe_load(parts[1]) or {}
+    except yaml.YAMLError as exc:
+        raise ScriptError(f"frontmatter is not valid YAML: {exc}") from exc
+    if not isinstance(meta, dict):
+        raise ScriptError("frontmatter must be a mapping")
+    return meta, parts[2]
+
+
+def parse_script(text: str, hosts: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    meta, body = split_frontmatter(text)
+    labels = [host["name"] for host in hosts]
+    speaker_re = re.compile(
+        r"^(?P<label>" + "|".join(re.escape(label) for label in labels) + r"):\s*(?P<text>.+)$",
+        re.I,
+    )
+    unknown_re = re.compile(r"^(?P<label>[A-Za-z][A-Za-z0-9_-]{1,23}):\s+.+$")
+    sources_re = re.compile(r"^\[Sources:\s*(?P<body>.*?)\]\s*$", re.I)
+    blocks: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("###"):
+            current = None
+            continue
+        if line.startswith("## "):
+            current = {
+                "title": line[3:].strip(),
+                "lines": [],
+                "sources": [],
+                "no_sources": False,
+                "raw": [],
+            }
+            blocks.append(current)
+            continue
+        if current is None:
+            continue
+        if line.startswith("#") or line.startswith(">"):
+            continue
+        sources_match = sources_re.match(line)
+        if sources_match:
+            body_text = sources_match.group("body").strip()
+            if body_text in {"-", "–", "—", ""}:
+                current["no_sources"] = True
+            else:
+                current["sources"] = [int(number) for number in re.findall(r"\d+", body_text)]
+            continue
+        speaker_match = speaker_re.match(line)
+        if speaker_match:
+            label = speaker_match.group("label").upper()
+            canonical = next(host["name"] for host in hosts if host["name"].casefold() == label.casefold())
+            current["lines"].append({"speaker": canonical, "text": speaker_match.group("text").strip()})
+            current["raw"].append(line)
+            continue
+        if unknown_re.match(line):
+            current["raw"].append(line)
+            current.setdefault("unknown", []).append(line.split(":", 1)[0])
+            continue
+        current["raw"].append(line)
+    return meta, blocks
+
+
+def load_source_map(edition_dir: Path) -> dict[int, dict[str, Any]]:
+    path = edition_dir / "selected.json"
+    if not path.exists():
+        raise ConfigError(f"missing {path}; run `collect` first")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    selected = payload.get("selected", payload if isinstance(payload, list) else [])
+    return {index: story for index, story in enumerate(selected, 1)}
+
+
+def _parse_numeric(token: str, unit: str | None) -> float | None:
+    raw = token.replace("\u00a0", " ").replace("\u202f", " ").strip()
+    raw = raw.replace("'", " ").replace(" ", "")
+    multiplier = 1.0
+    unit_key = (unit or "").strip().casefold()
+    if unit_key in {"%", "percent"}:
+        multiplier = 1.0
+    elif unit_key in {"thousand", "k"}:
+        multiplier = 1_000.0
+    elif unit_key in {"million", "m"}:
+        multiplier = 1_000_000.0
+    elif unit_key in {"billion", "bn"}:
+        multiplier = 1_000_000_000.0
+    has_dot = "." in raw
+    has_comma = "," in raw
+    try:
+        if has_dot and has_comma:
+            decimal = "." if raw.rfind(".") > raw.rfind(",") else ","
+            thousands = "," if decimal == "." else "."
+            value = float(raw.replace(thousands, "").replace(decimal, "."))
+        elif has_comma:
+            parts = raw.split(",")
+            if len(parts) == 2 and len(parts[1]) == 3 and parts[0]:
+                value = float("".join(parts))
+            else:
+                value = float(raw.replace(",", "."))
+        elif has_dot:
+            parts = raw.split(".")
+            if len(parts) == 2 and len(parts[1]) == 3 and parts[0]:
+                value = float("".join(parts))
+            else:
+                value = float(raw)
+        else:
+            value = float(raw)
+    except ValueError:
+        return None
+    return value * multiplier
+
+
+def extract_figures(text: str) -> list[tuple[str, str | None]]:
+    figures: list[tuple[str, str | None]] = []
+    for match in FIGURE_RE.finditer(text):
+        token = match.group("num")
+        unit = match.group("unit")
+        digits = re.sub(r"\D", "", token)
+        if not unit and len(digits) == 4 and 1900 <= int(digits) <= 2100 and not re.search(r"[.,\s']", token):
+            continue
+        if len(digits) < 2 and not unit:
+            continue
+        figures.append((token, unit))
+    return figures
+
+
+def _candidate_strings(value: float, token: str) -> set[str]:
+    candidates = {
+        f"{value:g}",
+        f"{value:.1f}",
+        f"{value:.2f}",
+        f"{value:,.0f}",
+        f"{value:,.0f}".replace(",", "."),
+        f"{value:,.0f}".replace(",", " "),
+        f"{value:,.0f}".replace(",", ""),
+    }
+    raw = token.strip()
+    candidates.add(raw)
+    candidates.add(raw.replace(" ", "").replace("'", ""))
+    candidates.add(raw.replace(",", "."))
+    candidates.add(raw.replace(".", ","))
+    candidates.add(re.sub(r"[.,\s']", "", raw))
+    if value >= 1000:
+        candidates.add(f"{value / 1000:g}")
+    return {candidate.casefold() for candidate in candidates if candidate}
+
+
+def figure_supported(token: str, unit: str | None, corpus: str) -> bool:
+    value = _parse_numeric(token, unit)
+    if value is None:
+        return False
+    folded = fold(corpus)
+    compact = SPACE_RE.sub("", folded)
+    for candidate in _candidate_strings(value, token):
+        if candidate in folded or candidate.replace(" ", "") in compact:
+            return True
+    return False
+
+
+def validate_script(
+    text: str,
+    show: dict[str, Any],
+    sources: dict[int, dict[str, Any]],
+    strict: bool = False,
+) -> dict[str, Any]:
+    meta, blocks = parse_script(text, show["hosts"])
+    errors: list[str] = []
+    warnings: list[str] = []
+    used: set[int] = set()
+    speakers_seen: set[str] = set()
+    words = 0
+    last_speaker: str | None = None
+    run_length = 0
+    for index, block in enumerate(blocks, 1):
+        label = block["title"] or f"block {index}"
+        if not block["lines"]:
+            errors.append(f"block {index} ({label}): no speaker lines")
+        if not block["sources"] and not block["no_sources"]:
+            errors.append(
+                f"block {index} ({label}): missing the `[Sources: ...]` line "
+                "(use `[Sources: -]` if it cites nothing)"
+            )
+        if block.get("unknown"):
+            errors.append(
+                f"block {index} ({label}): unknown speaker label(s): "
+                + ", ".join(sorted(set(block["unknown"])))
+            )
+        for line in block["lines"]:
+            words += len(line["text"].split())
+            speakers_seen.add(line["speaker"])
+            if line["speaker"] == last_speaker:
+                run_length += 1
+                if run_length == 3:
+                    warnings.append(
+                        f"block {index} ({label}): {run_length + 1} lines in a row by "
+                        f"{line['speaker']}; it reads like a monologue"
+                    )
+            else:
+                run_length = 0
+            last_speaker = line["speaker"]
+        for source_id in block["sources"]:
+            if source_id not in sources:
+                errors.append(f"block {index} ({label}): source [{source_id}] does not exist")
+            else:
+                used.add(source_id)
+        corpus = " ".join(
+            f"{sources[source_id].get('title', '')} {sources[source_id].get('summary', '')} "
+            + " ".join(str(extra) for extra in sources[source_id].get("sources", []))
+            for source_id in block["sources"]
+            if source_id in sources
+        )
+        body = " ".join(line["text"] for line in block["lines"])
+        for token, unit in extract_figures(body):
+            if not figure_supported(token, unit, corpus):
+                warnings.append(
+                    f"block {index} ({label}): figure `{token}{unit or ''}` is not in the cited summaries"
+                )
+    for host in show["hosts"]:
+        if host["name"] not in speakers_seen:
+            errors.append(f"the script has no line for {host['name']}")
+    target_words = int(show["show"]["target_words"])
+    if target_words and words < target_words * 0.6:
+        warnings.append(f"{words} words is well below the target of {target_words}")
+    if target_words and words > target_words * 1.5:
+        warnings.append(f"{words} words is well above the target of {target_words}")
+    subtitle = str(meta.get("subtitle") or "").strip()
+    if not subtitle:
+        warnings.append("frontmatter has no `subtitle`; the episode will be titled with its number only")
+    elif len(subtitle) > 60:
+        warnings.append(f"subtitle is {len(subtitle)} characters; keep it short for chat apps")
+    edition = str(meta.get("edition") or "").strip()
+    if not edition:
+        warnings.append("frontmatter has no `edition`; the file name will be used")
+    return {
+        "meta": meta,
+        "blocks": blocks,
+        "errors": errors,
+        "warnings": warnings,
+        "words": words,
+        "minutes": round(words / 150, 1),
+        "used": sorted(used),
+        "unused": sorted(set(sources) - used),
+        "speakers": sorted(speakers_seen),
+        "ok": not errors and (not strict or not warnings),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# State
+# --------------------------------------------------------------------------- #
+def load_ledger(home: Path) -> dict[str, int]:
+    path = home / STATE_DIR / "editions.json"
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return {}
+    return {str(key): int(value) for key, value in data.items()}
+
+
+def save_ledger(home: Path, ledger: dict[str, int]) -> None:
+    path = home / STATE_DIR / "editions.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(dict(sorted(ledger.items())), indent=2) + "\n", encoding="utf-8")
+    temp.replace(path)
+
+
+def episode_number(edition: str, ledger: dict[str, int]) -> int:
+    if edition in ledger:
+        return ledger[edition]
+    return max(ledger.values(), default=0) + 1

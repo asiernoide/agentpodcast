@@ -1,0 +1,35 @@
+# Agent Podcast · sources
+#
+# Nothing is included by default. Add the feeds you actually want to follow.
+# The agent can fill this file after asking you, or convert an OPML export from
+# your RSS reader.
+#
+# Each source:
+#   id          short, unique, no spaces
+#   name        label shown in the dossier
+#   url         RSS or Atom feed
+#   topic       one of the topics in show.yaml
+#   weight      0.1 to 2.0 (default 1.0)
+#   enabled     true or false
+#   exclude     optional words that discard an item if present in title or summary
+#   url_exclude optional URL fragments that discard an item
+
+sources: []
+#  - id: example
+#    name: Example News
+#    url: https://example.com/feed.xml
+#    topic: news
+#    weight: 1.0
+#    enabled: true
+#    exclude: ["sponsored"]
+#    url_exclude: ["/deals/"]
+
+# GitHub releases can be followed as a source too. Only stable releases by default.
+projects: []
+#  - id: cpython
+#    name: CPython
+#    repo: python/cpython
+#    topic: tech
+#    weight: 0.8
+#    stable_only: true
+#    max_age_days: 45
