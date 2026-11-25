@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-11-25
+
+### Changed
+
+- Added a compact use-case illustration to the README: four feeds, two hosts and Telegram delivery with Hermes.
+- Fixed the documented path of the sources file: `data/<edition>/sources.md`.
+
 ## [0.1.1] - 2026-11-25
 
 ### Added

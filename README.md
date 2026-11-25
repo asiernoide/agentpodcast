@@ -44,7 +44,7 @@ Point the agent at [`skills/agent-podcast/SKILL.md`](skills/agent-podcast/SKILL.
 
 ## Quickstart
 
-The skill drives this. If you want to do it by hand:
+The easiest path is to ask your agent: *"set up my podcast"* or *"configure my podcast"*. It loads the skill, asks the questions and writes the configuration. If you prefer to run the steps yourself:
 
 ```bash
 uv run skills/agent-podcast/scripts/agentpodcast.py init --home ~/Podcasts/my-show
@@ -58,7 +58,7 @@ uv run ~/Podcasts/my-show/scripts/agentpodcast.py check data/<edition>/script.md
 uv run ~/Podcasts/my-show/scripts/agentpodcast.py render data/<edition>/script.md
 ```
 
-The result is `output/<edition>.mp3` plus `output/<edition>-sources.md`.
+The result is `output/<edition>.mp3` plus `data/<edition>/sources.md`.
 
 ## Architecture
 
@@ -93,53 +93,66 @@ Anything else can be wrapped with `provider: command`, which runs any TTS CLI yo
 
 ## A worked example
 
-[`examples/daily-desk/`](examples/daily-desk/) is a complete two-host show: six public feeds across AI, gaming and tech, a 36-hour window and Edge voices.
+A two-host daily show about gaming, AI, tech and world news, delivered to Telegram from Hermes. **The Tea** is hosted by Melina and Ranni, with English voices (`en-GB-SoniaNeural` and `en-GB-LibbyNeural`, the second slightly lower). Four feeds are enough to start.
 
 ```mermaid
 flowchart LR
-    subgraph feeds["Six example feeds"]
-        AI["AI · 2 feeds"]
-        G["Gaming · 2 feeds"]
-        T["Tech · 2 feeds"]
+    subgraph feeds["Four feeds"]
+        G["Gaming"]
+        A["AI"]
+        T["Tech"]
+        W["World"]
     end
-    AI --> C["collect"]
-    G --> C
+    G --> C["collect"]
+    A --> C
     T --> C
+    W --> C
     C --> S["score · cluster · select"]
     S --> D["brief.md"]
-    D --> A["agent: verify and write"]
-    A --> K{"check"}
-    K -- "errors" --> A
+    D --> H["agent: verify and write"]
+    H --> K{"check"}
+    K -- "errors" --> H
     K -- "ok" --> R["render"]
     R --> O["episode.mp3 + sources.md"]
-    O --> M["agent sends it"]
+    O --> M["Telegram via Hermes"]
 ```
 
-The core of the configuration:
+The shape of the two configuration files:
 
 ```yaml
+# config/show.yaml
 show:
-  title: "The Daily Desk"
-  language: en
-  target_words: 1500
+  title: "The Tea"
+  language: en-GB
 hosts:
-  - name: Ana
-    voice: en-GB-SoniaNeural
-  - name: Bo
-    voice: en-US-GuyNeural
-topics:
-  ai:     {weight: 1.2, quota: 3, keywords: [model, agent, inference]}
-  gaming: {weight: 0.8, quota: 3, keywords: [steam, console, release]}
-  tech:   {weight: 0.7, quota: 2, keywords: [security, chip, open source]}
+  - {name: Melina, voice: en-GB-SoniaNeural}
+  - {name: Ranni, voice: en-GB-LibbyNeural, pitch: "-8Hz"}
+
+# config/sources.yaml
+sources:
+  - {id: eurogamer_es, url: "https://www.eurogamer.es/feed", topic: gaming}
+  - {id: verge_ai, url: "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", topic: ai}
+  - {id: ars, url: "https://feeds.arstechnica.com/arstechnica/index", topic: tech}
+  - {id: bbc_world, url: "http://feeds.bbci.co.uk/news/world/rss.xml", topic: world}
 ```
 
-The six feeds are a demo, not a reading list. The project ships no catalog: replace them with your own, or ask your agent to convert an OPML export.
+In Hermes, the daily job can deliver the run summary to Telegram, and the agent sends the episode as a document:
+
+```bash
+hermes cron create "0 8 * * *" --name "The Tea · daily episode" \
+  --skill agent-podcast --deliver telegram \
+  "Produce today's episode of The Tea. The show directory is ~/Podcasts/the-tea."
+
+hermes send -t telegram "MEDIA:$HOME/Podcasts/the-tea/output/<edition>.mp3"
+```
+
+This is an illustration, not a bundled configuration: `init` creates the files and the skill fills them from your answers.
 
 ## Configuration
 
 `config/show.yaml` defines the show: language, length, hosts, voices and topics. `config/sources.yaml` holds the feeds, empty on purpose. Full reference: [`skills/agent-podcast/references/config.md`](skills/agent-podcast/references/config.md).
 
-No sources ship with the project. Add your own feed URLs, or ask your agent to convert an OPML export from your RSS reader.
+No feed catalogue ships with the project. Add your own feeds, or ask your agent to convert an OPML export from your RSS reader.
 
 ## What it is not
 

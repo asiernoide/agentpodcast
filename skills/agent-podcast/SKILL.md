@@ -1,7 +1,7 @@
 ---
 name: agent-podcast
 description: "Use when running a personal podcast from RSS feeds."
-version: 0.1.1
+version: 0.1.2
 author: agentpodcast contributors
 license: MIT
 platforms: [linux, macos, windows]
@@ -81,7 +81,7 @@ Work from the show directory. `<show>/scripts/agentpodcast.py` resolves its own 
 2. **Brief.** `... brief` writes `data/<edition>/brief.md`: the stories, their summaries, links and the script format.
 3. **Write.** Read `brief.md`. Open the original links for the stories that matter and verify the facts you intend to use. Write `data/<edition>/script.md` in the show language.
 4. **Check.** `... check data/<edition>/script.md`. Fix every error. Read the warnings: a figure that is not in the cited summary must be verified or removed.
-5. **Render.** `... render data/<edition>/script.md`. It synthesises, masters and tags `output/<edition>.mp3`, and writes `output/<edition>-sources.md`.
+5. **Render.** `... render data/<edition>/script.md`. It synthesises, masters and tags `output/<edition>.mp3`, and writes `data/<edition>/sources.md`.
 6. **Deliver.** Send the mp3 with your own messaging tool, then the sources list as a separate message. If there is no gateway, leave both files in `output/` and tell the user the exact paths.
 
 ## Writing rules
