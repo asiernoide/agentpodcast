@@ -41,6 +41,7 @@ from core import (
     VERSION,
     ConfigError,
     ScriptError,
+    check_edition,
     cluster_items,
     iso,
     load_ledger,
@@ -216,7 +217,7 @@ def command_doctor(args: argparse.Namespace) -> int:
         if entry["topic"] not in show["topics"]:
             warn(
                 f"{entry['id']} uses topic {entry['topic']!r}, which show.yaml does not declare; "
-                "it gets weight 0.5 and no quota"
+                "it gets weight 0.5 and has no topic quota, so it competes for the global slots"
             )
 
     for binary in ("ffmpeg", "ffprobe"):
@@ -317,7 +318,7 @@ def command_collect(args: argparse.Namespace) -> int:
     if args.target:
         show["edition"]["target_stories"] = args.target
     now = datetime.now(timezone.utc)
-    edition = args.date or now.astimezone().strftime("%Y-%m-%d")
+    edition = check_edition(args.date or now.astimezone().strftime("%Y-%m-%d"))
     out_dir = home / DATA_DIR / edition
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -423,7 +424,7 @@ def latest_edition(home: Path) -> str:
 def command_brief(args: argparse.Namespace) -> int:
     home = resolve_home(args.home)
     show = load_show(home)
-    edition = args.edition or latest_edition(home)
+    edition = check_edition(args.edition or latest_edition(home))
     edition_dir = home / DATA_DIR / edition
     payload = json.loads((edition_dir / "selected.json").read_text(encoding="utf-8"))
     selected = payload["selected"]
@@ -455,7 +456,7 @@ def command_check(args: argparse.Namespace) -> int:
         payload = json.loads(Path(args.sources).read_text(encoding="utf-8"))
         sources = {int(key): value for key, value in payload.items()}
     else:
-        edition = (
+        edition = check_edition(
             args.edition
             or script_edition(split_frontmatter(text)[0], script, home / DATA_DIR)
             or latest_edition(home)

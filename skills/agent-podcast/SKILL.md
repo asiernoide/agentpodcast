@@ -1,6 +1,6 @@
 ---
 name: agent-podcast
-description: "Produce a personal news podcast from RSS/Atom feeds and GitHub releases: set up a show (title, language, hosts, voices, feeds), collect and select the day's stories, write a two-host script, validate it, render an mp3 with text-to-speech and deliver it. Use when the user wants to set up, run, schedule, fix or change their podcast or audio news briefing."
+description: "Use when running a personal podcast from RSS feeds."
 version: 0.2.0
 author: agentpodcast contributors
 license: MIT

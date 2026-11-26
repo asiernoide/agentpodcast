@@ -23,7 +23,7 @@ HOST: ...
 
 ## Rules
 
-- `edition` is `YYYY-MM-DD` and must match a directory in `data/`. If it is missing, the folder the script is in is used, so `data/<edition>/script.md` works without it.
+- `edition` is `YYYY-MM-DD` (or a plain label: letters, digits, `-`, `_`) and must match a directory in `data/`. If it is missing, the folder the script is in is used, so `data/<edition>/script.md` works without it.
 - `subtitle` is 2 to 6 words. It becomes `<show> #<n> · <subtitle>` and the ID3 title. Keep it under 60 characters.
 - A block starts with `## ` (two hashes). `###` starts an appendix and is ignored by the parser and the renderer.
 - A line is `<HOST NAME>: text`. The label is the host name in capitals, case-insensitive, one word.

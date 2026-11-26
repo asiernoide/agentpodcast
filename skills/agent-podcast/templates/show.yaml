@@ -47,7 +47,8 @@ hosts:
 
 topics:
   # Each feed in sources.yaml points at one of these topics. Declare every
-  # topic you use: an undeclared one gets weight 0.5 and no quota.
+  # topic you use: an undeclared one gets weight 0.5 and no topic quota, so it
+  # competes for the global slots.
   # Stories are taken best score first; a story is skipped when its feed, its
   # topic quota or its family is full, and selection stops at target_stories.
   news:

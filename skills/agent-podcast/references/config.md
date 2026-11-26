@@ -60,7 +60,7 @@ topics:
     keywords: ["model", "agent", "inference"]   # score boost when present
 ```
 
-A feed whose topic is not declared still works, but its stories get weight `0.5` and no quota, and `doctor` warns about it. Declare every topic you use.
+A feed whose topic is not declared still works, but its stories get weight `0.5` and no topic quota: they compete for the global slots, limited only by `target_stories`, `max_per_source` and families. `doctor` warns about it. Declare every topic you use.
 
 ### `scoring`
 

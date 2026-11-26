@@ -83,6 +83,9 @@ FIGURE_RE = re.compile(
     re.I,
 )
 SPEAKER_TOKEN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}$")
+# An edition names a folder in data/, output/ and cache/: a date or a plain slug,
+# never a path.
+EDITION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z_-]{0,63}$")
 
 
 SHOW_KEYS: dict[str, set[str] | None] = {
@@ -971,14 +974,27 @@ def parse_script(text: str, hosts: list[dict[str, Any]]) -> tuple[dict[str, Any]
     return meta, blocks
 
 
+def check_edition(value: str) -> str:
+    """Return the edition label, or fail if it could escape the show directory."""
+    edition = str(value).strip()
+    if not EDITION_RE.match(edition):
+        raise ConfigError(
+            f"edition {edition!r} is not valid: use YYYY-MM-DD, or letters, digits, "
+            "`-` and `_` (no slashes or dots)"
+        )
+    return edition
+
+
 def script_edition(meta: dict[str, Any], script_path: Path, data_dir: Path) -> str | None:
     """The edition a script belongs to: frontmatter first, then its folder.
 
-    Returns None when neither names an edition that exists in data/.
+    A frontmatter `edition` is checked for format only (see `check_edition`);
+    whether data/<edition>/ exists is left to the caller. Without one, the
+    script's folder is used if it is an edition in data/. Otherwise None.
     """
     edition = str(meta.get("edition") or "").strip()
     if edition:
-        return edition
+        return check_edition(edition)
     folder = script_path.resolve().parent
     if folder.parent == data_dir.resolve() and (folder / "selected.json").exists():
         return folder.name

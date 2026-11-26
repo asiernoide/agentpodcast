@@ -19,6 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Bad frontmatter, bad JSON and file errors print a one-line error instead of a traceback.
 - A script with no blocks is reported as such.
 - BBC tracking parameters (`at_medium`, `at_campaign`) are removed from links.
+- An edition label must be a date or a plain slug. A frontmatter `edition: ../../x` or `--date /tmp/x` could point `data/`, `output/` and `cache/` outside the show, and `render` deletes old cache folders.
 
 ### Changed
 
@@ -37,9 +38,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - README: the steps as a table of who reads and writes what, an architecture diagram of responsibilities, a sequence diagram of a scheduled run, and the real selection funnel of the worked example.
 - Install and scheduling for Claude Code, Codex, Cursor and Gemini CLI next to Hermes.
 - The worked example is a valid configuration (topics declared, English feeds for an English show).
-- SKILL.md: a description that says what the skill does and when, a generic way to find the engine, and scheduling for any agent.
+- SKILL.md: a generic way to find the engine and scheduling for any agent. The description stays short, because skill indexes (Hermes among them) search and truncate it.
 - config.md: the full `audio` table, how selection works, and working `command` examples for Linux and macOS.
 - Fixed contradictions about dead feeds, `state/editions.json` and updating the engine.
+- A feed with an undeclared topic is described as it behaves: weight 0.5 and no topic quota, so it competes for the global slots.
 
 ## [0.1.2] - 2026-11-25
 

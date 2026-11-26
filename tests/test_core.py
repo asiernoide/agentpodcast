@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -366,6 +367,44 @@ def test_script_edition_falls_back_to_its_folder(tmp_path):
     assert core.script_edition({}, tmp_path / "script.md", data) is None
 
 
+@pytest.mark.parametrize("bad", ["/tmp/evil", "../../evil", "..", "a/b", "2026.11.25", ""])
+def test_edition_cannot_be_a_path(tmp_path, bad):
+    with pytest.raises(core.ConfigError, match="not valid"):
+        core.check_edition(bad)
+    if bad:
+        with pytest.raises(core.ConfigError, match="not valid"):
+            core.script_edition({"edition": bad}, tmp_path / "script.md", tmp_path / "data")
+
+
+def test_edition_accepts_dates_and_slugs():
+    assert core.check_edition("2026-11-25") == "2026-11-25"
+    assert core.check_edition("weekly_48") == "weekly_48"
+
+
+def test_render_refuses_an_edition_outside_the_show(home):
+    path = home / "evil.md"
+    path.write_text(script("## 01 · Hi\nANA: One.\nBO: Two.\n[Sources: -]\n", edition="../../evil"), encoding="utf-8")
+    with pytest.raises(core.ConfigError, match="not valid"):
+        audio.render(home, core.load_show(home), path)
+    assert not (home.parent.parent / "evil").exists()
+
+
+def test_undeclared_topic_competes_for_the_global_slots():
+    show = make_show(edition={"target_stories": 3, "max_per_source": 3})
+    clusters = [
+        {"title": f"T{i}", "summary": "", "topic": "undeclared", "source_id": "s", "source_name": "S", "score": 3.0 - i}
+        for i in range(5)
+    ]
+    selected = core.select_stories(clusters, show)
+    assert [story["title"] for story in selected] == ["T0", "T1", "T2"]
+    item_ = core.score_item(
+        {"title": "x", "url": "u", "ts": None, "source_weight": 1.0, "topic": "undeclared"},
+        show,
+        datetime.now(timezone.utc),
+    )
+    assert item_["score"] == pytest.approx(0.5 * core.DEFAULT_UNDATED_PENALTY)
+
+
 def test_grounded_figure_passes():
     show = make_show()
     text = script(
@@ -489,7 +528,8 @@ def test_second_render_reuses_cached_lines(home):
 
 def test_command_provider_uses_stdin_without_text_placeholder(tmp_path):
     out = tmp_path / "out.wav"
-    audio.synth_command("hello {voice}", "v1", out, ["sh", "-c", 'cat > "$0"', "{out}"])
+    copy_stdin = "import sys; open(sys.argv[1], 'w').write(sys.stdin.read())"
+    audio.synth_command("hello {voice}", "v1", out, [sys.executable, "-c", copy_stdin, "{out}"])
     assert out.read_text() == "hello {voice}"
 
 
