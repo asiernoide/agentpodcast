@@ -4,6 +4,45 @@ All notable changes to this project are documented here. The format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-11-25
+
+### Fixed
+
+- Selection never returns more than `target_stories`. Before, every topic could fill its whole quota first, so an edition could get far more stories than asked for.
+- `max_per_source` counts feeds by `id`, not by display name.
+- The figure check matches whole numbers: `10%` is no longer accepted because the summary says "2010" or "10.5".
+- `25 m` is no longer read as 25 million; `m`, `k` and `bn` count only when written against the number (`25m`).
+- The "lines in a row" warning fires at three lines, as documented, resets at each block and is skipped for one-host shows.
+- `check` validates a script against its own edition (frontmatter, then its folder) instead of the latest one.
+- A script without `edition` in the frontmatter uses its folder (`data/<edition>/script.md`) instead of the file name.
+- `init --update` run with the show's own copy stops with a clear message instead of crashing.
+- Bad frontmatter, bad JSON and file errors print a one-line error instead of a traceback.
+- A script with no blocks is reported as such.
+- BBC tracking parameters (`at_medium`, `at_campaign`) are removed from links.
+- An edition label must be a date or a plain slug. A frontmatter `edition: ../../x` or `--date /tmp/x` could point `data/`, `output/` and `cache/` outside the show, and `render` deletes old cache folders.
+
+### Changed
+
+- **Breaking:** `topic` is required for every feed and project, as the documentation already said.
+- A feed's `exclude` matches whole words, like every other word list. `"ad"` no longer drops "made".
+- Selection is one pass, best score first, with four limits: total, per feed, per topic and per family.
+- `render` caches synthesised lines by content in `cache/tts/<edition>/`, so a second render only pays for lines that changed. Only the latest edition is kept.
+- `provider: command` sends the line on standard input when the template has no `{text}`, and substitutes placeholders in one pass.
+- `doctor` warns, instead of failing, when a feed does not respond (it fails only when none does), and warns about unknown keys and undeclared topics.
+- `init` no longer copies `templates/` into the show; the show directory is `config/`, `scripts/`, `data/`, `output/`, `state/` and `cache/`.
+- `max_age_days` for projects has no default: releases follow the edition window unless it is set lower.
+- CI runs on Python 3.10 and 3.13 with ffmpeg, so the render tests run.
+
+### Documentation
+
+- README: the steps as a table of who reads and writes what, an architecture diagram of responsibilities, a sequence diagram of a scheduled run, and the real selection funnel of the worked example.
+- Install and scheduling for Claude Code, Codex, Cursor and Gemini CLI next to Hermes.
+- The worked example is a valid configuration (topics declared, English feeds for an English show).
+- SKILL.md: a generic way to find the engine and scheduling for any agent. The description stays short, because skill indexes (Hermes among them) search and truncate it.
+- config.md: the full `audio` table, how selection works, and working `command` examples for Linux and macOS.
+- Fixed contradictions about dead feeds, `state/editions.json` and updating the engine.
+- A feed with an undeclared topic is described as it behaves: weight 0.5 and no topic quota, so it competes for the global slots.
+
 ## [0.1.2] - 2026-11-25
 
 ### Changed

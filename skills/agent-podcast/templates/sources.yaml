@@ -5,13 +5,13 @@
 # your RSS reader.
 #
 # Each source:
-#   id          short, unique, no spaces
-#   name        label shown in the dossier
-#   url         RSS or Atom feed
-#   topic       one of the topics in show.yaml
+#   id          required: short, unique, no spaces
+#   url         required: RSS or Atom feed
+#   topic       required: one of the topics in show.yaml
+#   name        label shown in the dossier (default: the id)
 #   weight      0.1 to 2.0 (default 1.0)
-#   enabled     true or false
-#   exclude     optional words that discard an item if present in title or summary
+#   enabled     true or false (default true)
+#   exclude     optional words (whole words) that discard an item if present in title or summary
 #   url_exclude optional URL fragments that discard an item
 
 sources: []
@@ -32,4 +32,3 @@ projects: []
 #    topic: tech
 #    weight: 0.8
 #    stable_only: true
-#    max_age_days: 45

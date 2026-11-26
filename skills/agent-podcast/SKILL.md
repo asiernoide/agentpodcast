@@ -1,7 +1,7 @@
 ---
 name: agent-podcast
 description: "Use when running a personal podcast from RSS feeds."
-version: 0.1.2
+version: 0.2.0
 author: agentpodcast contributors
 license: MIT
 platforms: [linux, macos, windows]
@@ -16,35 +16,35 @@ metadata:
 
 # Agent Podcast
 
-A local-first newsroom for one person. The engine collects feeds, scores and selects stories, writes a dossier and validates the script. You (the agent) do the editorial work: verify, write, and deliver. Nothing leaves the machine except the feed requests and whatever you send.
+A local-first newsroom for one person. The engine collects feeds, scores and selects stories, writes a dossier and validates the script. You (the agent) do the editorial work: verify, write and deliver. Nothing leaves the machine except the feed requests, the TTS requests and whatever you send.
 
 ## When to use
 
 - The user wants a daily, weekly or on-demand audio briefing from RSS feeds and GitHub releases.
-- The user asks to set up, run, fix or change their podcast.
-- An existing show needs an episode: collect, write, check, render, deliver.
+- The user asks to set up, run, schedule, fix or change their podcast.
+- A scheduled job asks for today's episode.
 
 ## Requirements
 
 - Python 3.10+ and `ffmpeg`/`ffprobe` on PATH.
-- The engine's dependencies are declared inline: `feedparser`, `PyYAML`, `edge-tts`.
-- `uv` is the easiest way to run it. If `uv` is missing, create a venv and use its interpreter instead of `uv run`:
+- The engine's dependencies are declared inside the script: `feedparser`, `PyYAML`, `edge-tts`.
+- `uv` runs it with those dependencies (`uv run <script>`). If `uv` is missing, create a venv once and use its interpreter wherever this file says `uv run`:
 
 ```bash
 python3 -m venv ~/.local/share/agentpodcast/venv
 ~/.local/share/agentpodcast/venv/bin/pip install feedparser pyyaml edge-tts
 ```
 
-## Locate the engine
+Then `uv run X.py` becomes `~/.local/share/agentpodcast/venv/bin/python X.py`.
 
-The scripts ship next to this SKILL.md. If your runtime exposes the skill directory (in Hermes, `skill_view` returns `skill_dir`), use it as `SKILL_DIR`. Otherwise use the path where the repository was cloned.
+## Two copies of the engine
+
+- **The skill's copy** lives in `scripts/` next to this SKILL.md. Call its folder `SKILL_DIR`: it is the directory that contains this file. Some runtimes report it (Hermes: `skill_view` returns `skill_dir`); otherwise use the path you read this file from. Use this copy only for `init`.
+- **The show's copy** lives in `<show>/scripts/`. `init` puts it there. Use it for everything else: it finds its show by itself, so `--home` is not needed.
 
 ```bash
-SKILL_DIR="<skill_dir from skill_view>"
 uv run "$SKILL_DIR/scripts/agentpodcast.py" --version
 ```
-
-After `init`, the show has its own copy at `<show>/scripts/agentpodcast.py`; use that one from then on.
 
 ## First run: the interview
 
@@ -56,56 +56,65 @@ Ask these questions in one compact message, not one by one. Adapt the wording; d
 4. **Length.** Target words or minutes. 1500 words is about 10 minutes.
 5. **Topics and sources.** Ask for feed URLs, or an OPML export from their RSS reader. If they have no feeds, offer to find a few for their topics with web search and confirm the list before writing it.
 6. **Hosts.** One to three. Names must be one word (they become the script labels), plus a one-line character brief for each.
-7. **Voices.** Edge works without a key: run `voices --locale <locale>` and offer two or three candidates per host. If they want OpenAI, ElevenLabs or Gemini, set `audio.provider` and the matching environment variable (`OPENAI_API_KEY`, `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`); the voice is the provider's name or ID.
+7. **Voices.** Edge works without a key: run `voices --locale <locale>` and offer two or three candidates per host. If they want OpenAI, ElevenLabs or Gemini, set `audio.provider` and tell them which environment variable must hold the key (`OPENAI_API_KEY`, `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`); the voice is the provider's name or ID. Never ask them to paste a key into the chat or the YAML.
 8. **Delivery.** This chat through your own messaging tool, a folder, or both. Never assume a platform.
 
-Then set up the show:
+Then create the show:
 
 ```bash
 uv run "$SKILL_DIR/scripts/agentpodcast.py" init --home ~/Podcasts/<slug>
 ```
 
-Write `config/show.yaml` and `config/sources.yaml` from the answers. Keep the comments. Do not invent feeds: use only what the user gave or confirmed. Then:
+Write `config/show.yaml` and `config/sources.yaml` from the answers. Keep the comments. Declare in `topics:` every topic a feed uses. Do not invent feeds: use only what the user gave or confirmed. Then:
 
 ```bash
-uv run <show>/scripts/agentpodcast.py doctor --home <show>
+cd ~/Podcasts/<slug>
+uv run scripts/agentpodcast.py doctor
 ```
 
-If `doctor` fails, fix that before producing anything. If it passes, run `collect` and `brief`, show the user the top stories, and offer a first episode.
+Fix every `[FAIL]` before producing anything. `[WARN]` lines are worth reading (a typo in a key, an undeclared topic, a feed that did not answer) but do not block an edition. When `doctor` is ready, run `collect` and `brief`, show the user the top stories, and offer a first episode.
 
-## The daily loop
+## The episode loop
 
-Work from the show directory. `<show>/scripts/agentpodcast.py` resolves its own home, so `--home` is optional once you are inside it.
+Work from the show directory, with the show's copy of the engine (`uv run scripts/agentpodcast.py <command>`).
 
-1. **Collect.** `... collect` fetches the feeds, scores, clusters and selects. It writes `data/<edition>/selected.json` and `candidates.json`.
-2. **Brief.** `... brief` writes `data/<edition>/brief.md`: the stories, their summaries, links and the script format.
+1. **Collect.** `collect` fetches the feeds, scores, clusters and selects. It writes `data/<edition>/selected.json` and `candidates.json`. The edition is today's date on this machine's clock.
+2. **Brief.** `brief` writes `data/<edition>/brief.md`: the stories, their summaries, links and the script format.
 3. **Write.** Read `brief.md`. Open the original links for the stories that matter and verify the facts you intend to use. Write `data/<edition>/script.md` in the show language.
-4. **Check.** `... check data/<edition>/script.md`. Fix every error. Read the warnings: a figure that is not in the cited summary must be verified or removed.
-5. **Render.** `... render data/<edition>/script.md`. It synthesises, masters and tags `output/<edition>.mp3`, and writes `data/<edition>/sources.md`.
-6. **Deliver.** Send the mp3 with your own messaging tool, then the sources list as a separate message. If there is no gateway, leave both files in `output/` and tell the user the exact paths.
+4. **Check.** `check data/<edition>/script.md`. Fix every error. Read the warnings: a figure that is not in the cited summaries must be verified or removed.
+5. **Render.** `render data/<edition>/script.md`. It synthesises, masters and tags `output/<edition>.mp3`, and writes `data/<edition>/sources.md`. Lines already synthesised for this edition are reused, so a second render after a fix is cheap.
+6. **Deliver.** Send the mp3 with your own messaging tool, then the sources list as a separate message. If there is no gateway, leave both files where they are and tell the user the exact paths.
 
 ## Writing rules
 
 - Content in the show language. Machine markers (`## 01 · Title`, `[Sources: 1, 4]`) always in English.
-- Speaker labels are the host names in capitals. Alternate; do not let one host speak three times in a row.
+- Speaker labels are the host names in capitals. Alternate; `check` warns when one host has three lines in a row.
 - End every block with `[Sources: ...]`, using the ids in the brief. Use `[Sources: -]` only for blocks that cite nothing.
 - Every number must be in the summary of a source cited in that block, or verified by you and attributed. No invented figures, names, quotes or dates.
 - No filler, no ads, no "in today's episode we will talk about". Say the thing.
 - If there is not enough material, make a shorter episode. Never pad it.
 - The frontmatter needs `edition` and a short `subtitle` (2 to 6 words). It becomes the episode title.
 
+The full format is in `references/script-format.md`.
+
 ## Scheduling
 
-The skill carries a blueprint for a daily 07:00 run. When the user accepts it, adjust the cron expression to their timezone and preferred time. The job prompt is the blueprint prompt; the skill does the rest. Delivery is `local` because the agent sends the episode itself.
+A scheduled run starts you without the user, with a one-line prompt such as the blueprint's. Follow the episode loop; do not ask questions, because nobody is there to answer them. If something blocks the run, stop and report it.
+
+- **Hermes.** The skill carries a blueprint for a daily 07:00 run. When the user accepts it, adjust the cron expression to their timezone and preferred time. `deliver` decides where the run summary goes; you always send the episode yourself.
+- **Other agents.** Use the system scheduler (cron, launchd, systemd timers, Task Scheduler) to start the agent's non-interactive mode in the show directory, for example `claude -p "<prompt>"`, `codex exec "<prompt>"` or `gemini -p "<prompt>"`. The job needs `PATH` to include `uv`, `ffmpeg` and the agent, any TTS key in its environment, and permission to run commands, edit files in the show and open web pages. The README has a complete crontab line.
+
+Write the schedule in the user's timezone, or convert it if the scheduler runs in UTC.
 
 ## Pitfalls
 
-- **A dead feed does not stop the edition.** `collect` lists it under `errors` and carries on. Do not edit the config because of one transient DNS failure.
-- **`edge-tts` needs network.** If synthesis fails, retry once; if it still fails, say so instead of shipping a half episode.
+- **A dead feed does not stop the edition.** `collect` lists it under `errors` and carries on; `doctor` only warns. Do not edit the config because of one transient DNS failure.
+- **TTS needs network.** If synthesis fails, run `render` again: lines that already worked are reused. If it still fails, say so instead of shipping a half episode.
 - **`check` warnings are not bugs.** They are the list of claims to verify.
-- **No secrets in YAML.** Tokens belong in the environment; the engine has no credentials of its own.
-- **Do not hand-edit `state/editions.json`.** Episode numbers are assigned by `render`.
+- **No secrets in YAML.** Keys belong in the environment; the engine has no credentials of its own.
+- **Do not hand-edit `state/editions.json`.** Episode numbers are assigned by `render`. If a test render took a number, tell the user and let them decide.
+- **Update the engine from the skill, not from the show.** `uv run "$SKILL_DIR/scripts/agentpodcast.py" init --home <show> --update`.
 
 ## Reversal
 
-Delete the show directory and the cron job. Nothing outside the show is touched.
+Delete the show directory and the scheduled job. Nothing outside the show is touched.

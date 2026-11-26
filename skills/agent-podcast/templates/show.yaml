@@ -1,6 +1,8 @@
 # Agent Podcast · show configuration
-# Edit this file and config/sources.yaml, then run:
-#   python scripts/agentpodcast.py doctor --home <this directory>
+# Edit this file and config/sources.yaml, then, from the show directory:
+#   uv run scripts/agentpodcast.py doctor
+# Full reference: references/config.md in the skill.
+# doctor lists any key here that the engine does not know (usually a typo).
 
 version: 1
 
@@ -9,6 +11,8 @@ show:
   # Everything the agent writes uses this language. Use a BCP-47 tag (en, en-GB,
   # de-DE, ja) or a plain name (German, Japanese). The engine itself stays English.
   language: en
+  # A note for the agent when it sets the schedule. Editions are named after
+  # the date on this machine's clock.
   timezone: UTC
   # Rough length of the script. 1500 words is about 10 minutes at 150 wpm.
   target_words: 1500
@@ -20,7 +24,7 @@ edition:
   window_hours: 36
   # How fast a story loses value with age (hours until half score).
   half_life_hours: 18
-  # How many stories the selector should try to include.
+  # Maximum stories in the dossier.
   target_stories: 8
   # No single feed can take more than this many slots.
   max_per_source: 2
@@ -38,10 +42,15 @@ hosts:
     rate: "+0%"
     pitch: "+0Hz"
     brief: "Curious, asks the obvious question."
+  # rate works with Edge, OpenAI and ElevenLabs; pitch is Edge only.
   # One host is fine: delete the second block. Three is the maximum.
 
 topics:
-  # Each feed in sources.yaml points at one of these topics.
+  # Each feed in sources.yaml points at one of these topics. Declare every
+  # topic you use: an undeclared one gets weight 0.5 and no topic quota, so it
+  # competes for the global slots.
+  # Stories are taken best score first; a story is skipped when its feed, its
+  # topic quota or its family is full, and selection stops at target_stories.
   news:
     weight: 1.0
     # Maximum stories from this topic in an edition.
@@ -54,6 +63,7 @@ topics:
     keywords: ["release", "security", "chip", "open source"]
 
 scoring:
+  # All word lists match whole words, ignoring case and accents.
   # Journalistic impact words: a story that has one scores higher.
   impact_words: ["billion", "layoffs", "lawsuit", "breach", "outage", "launch"]
   # Multipliers for stories that look like ads, guides or clickbait.
@@ -83,8 +93,9 @@ audio:
   # api_key_env: ""
   # base_url: ""            # also for OpenAI-compatible endpoints
   # voice_settings: {}      # ElevenLabs only, e.g. {stability: 0.4, similarity_boost: 0.8}
-  # For provider: command, give an argv list. Placeholders: {text}, {voice}, {out}.
-  # command: ["say", "-v", "{voice}", "-o", "{out}", "{text}"]
+  # For provider: command, give an argv list. Placeholders: {voice}, {out} and
+  # {text}; without {text}, the line is sent on standard input.
+  # command: ["espeak-ng", "-v", "{voice}", "-w", "{out}", "{text}"]
   line_pause_ms: 420
   block_pause_ms: 1000
   # Integrated loudness target in LUFS. -16 is the usual podcast level.

@@ -23,7 +23,7 @@ HOST: ...
 
 ## Rules
 
-- `edition` is `YYYY-MM-DD` and must match a directory in `data/`. If it is missing, the file name is used.
+- `edition` is `YYYY-MM-DD` (or a plain label: letters, digits, `-`, `_`) and must match a directory in `data/`. If it is missing, the folder the script is in is used, so `data/<edition>/script.md` works without it.
 - `subtitle` is 2 to 6 words. It becomes `<show> #<n> · <subtitle>` and the ID3 title. Keep it under 60 characters.
 - A block starts with `## ` (two hashes). `###` starts an appendix and is ignored by the parser and the renderer.
 - A line is `<HOST NAME>: text`. The label is the host name in capitals, case-insensitive, one word.
@@ -44,16 +44,19 @@ Errors stop the render:
 Warnings do not stop the render, but read them:
 
 - fewer or more words than the target (below 60% or above 150%);
-- three or more consecutive lines by the same host;
+- three or more lines in a row by the same host, inside one block (not checked when the show has one host);
 - a figure that does not appear in the summaries of the sources cited by its block;
-- a missing or long subtitle;
-- cited sources that are never used.
+- a missing or long subtitle.
+
+`check` also lists the stories in the brief that the script never cites. That is information, not a warning: most episodes leave some out.
 
 `--strict` turns warnings into a failure, for when the user wants the cleanest possible run.
 
 ## Numbers
 
-The validator compares values, not strings: `1.234,5`, `1,234.5` and `1 234,5` are the same number. It understands `%`, `thousand`, `million`, `billion`, `k`, `m` and `bn`. A warning means the figure is not in the cited text; open the link and either verify it or remove it.
+The validator compares values, not strings: `1.234,5`, `1,234.5` and `1 234,5` are the same number. It understands `%`, `thousand`, `million` and `billion`, and `k`, `m` and `bn` when they are written against the number (`25m`, `3bn`; `25 m` is not 25 million). A number only counts as found when it stands on its own in the cited text: `10` is not found in `2010` or in `10.5`. Years from 1900 to 2100 and single digits without a unit are not checked.
+
+A warning means the figure is not in the cited text; open the link and either verify it or remove it. The check is a safety net, not proof: a figure can appear in a summary and still be used wrongly.
 
 ## Length
 

@@ -1,13 +1,18 @@
 """Text-to-speech and audio assembly for Agent Podcast.
 
-Edge TTS is the default provider because it is free and needs no key. Any
+Edge TTS is the default provider because it is free and needs no key. OpenAI,
+ElevenLabs and Gemini are called over HTTPS with the user's own key, and any
 other engine can be used through `audio.provider: command` with an argv
 template. ffmpeg does the conversion, concatenation and loudness normalisation.
+
+Synthesised lines are cached by content in cache/tts/<edition>/, so a second
+render of the same edition only pays for the lines that changed.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -22,6 +27,9 @@ from typing import Any
 from urllib.parse import quote
 
 from core import (
+    CACHE_DIR,
+    DATA_DIR,
+    OUTPUT_DIR,
     TTS_DEFAULTS,
     ConfigError,
     episode_number,
@@ -29,20 +37,23 @@ from core import (
     load_source_map,
     parse_script,
     save_ledger,
+    script_edition,
     validate_script,
-    VERSION,
 )
 
 SPACE_RE = re.compile(r"\s+")
 SOURCES_RE = re.compile(r"\[Sources:[^\]]*\]", re.I)
+PLACEHOLDER_RE = re.compile(r"\{(text|voice|out)\}")
 
 
 class AudioError(RuntimeError):
     """Synthesis or assembly failed."""
 
 
-def run(command: list[str], timeout: int = 300) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+def run(
+    command: list[str], timeout: int = 300, stdin: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, input=stdin)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()[-400:]
         raise AudioError(f"{Path(command[0]).name} failed: {detail}")
@@ -82,8 +93,7 @@ def synth_edge(text: str, voice: str, rate: str, pitch: str, out_mp3: Path, retr
         voice,
         f"--rate={rate or '+0%'}",
         f"--pitch={pitch or '+0Hz'}",
-        "--text",
-        text,
+        f"--text={text}",
         "--write-media",
         str(out_mp3),
     ]
@@ -99,15 +109,16 @@ def synth_edge(text: str, voice: str, rate: str, pitch: str, out_mp3: Path, retr
     raise AudioError(f"could not synthesise {text[:60]!r}: {last}")
 
 
-def synth_command(text: str, voice: str, out_mp3: Path, template: list[str]) -> None:
-    command = [
-        part.format(text=text, voice=voice, out=str(out_mp3))
-        for part in template
-    ]
+def synth_command(text: str, voice: str, out: Path, template: list[str]) -> None:
+    """Run a local TTS command. Without a `{text}` placeholder, the text goes to stdin."""
     if not any("{out}" in part for part in template):
         raise ConfigError("audio.command must contain `{out}` so the engine knows where to write")
-    run(command, timeout=180)
-    if not out_mp3.exists() or out_mp3.stat().st_size == 0:
+    values = {"text": text, "voice": voice, "out": str(out)}
+    # One pass, so a line that happens to contain "{voice}" is not substituted twice.
+    command = [PLACEHOLDER_RE.sub(lambda match: values[match.group(1)], part) for part in template]
+    uses_stdin = not any("{text}" in part for part in template)
+    run(command, timeout=180, stdin=text if uses_stdin else None)
+    if not out.exists() or out.stat().st_size == 0:
         raise AudioError(f"the command provider produced no audio for {text[:60]!r}")
 
 
@@ -427,6 +438,45 @@ def write_sources(edition_dir: Path, title: str, blocks: list[dict[str, Any]], s
     return path
 
 
+def segment_key(text: str, host: dict[str, Any], settings: dict[str, Any]) -> str:
+    """Everything that changes the sound of a line, hashed."""
+    material = {
+        "text": text,
+        "voice": host["voice"],
+        "rate": host.get("rate"),
+        "pitch": host.get("pitch"),
+        "provider": settings["provider"],
+        "model": settings.get("model"),
+        "base_url": settings.get("base_url"),
+        "voice_settings": settings.get("voice_settings"),
+        "command": settings.get("command"),
+    }
+    blob = json.dumps(material, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()[:20]
+
+
+def synthesise(text: str, host: dict[str, Any], settings: dict[str, Any], raw: Path) -> None:
+    provider = settings["provider"]
+    if provider == "edge":
+        synth_edge(text, host["voice"], host["rate"], host["pitch"], raw)
+    elif provider == "command":
+        synth_command(text, host["voice"], raw, settings["command"])
+    else:
+        synth_http(provider, text, host, settings, raw)
+
+
+def prepare_cache(home: Path, edition: str) -> Path:
+    """Return the edition's cache folder and drop the caches of other editions."""
+    root = home / CACHE_DIR / "tts"
+    root.mkdir(parents=True, exist_ok=True)
+    for folder in root.iterdir():
+        if folder.is_dir() and folder.name != edition:
+            shutil.rmtree(folder, ignore_errors=True)
+    work = root / edition
+    work.mkdir(exist_ok=True)
+    return work
+
+
 def render(
     home: Path,
     show: dict[str, Any],
@@ -436,8 +486,13 @@ def render(
 ) -> dict[str, Any]:
     text = script_path.read_text(encoding="utf-8")
     meta, blocks = parse_script(text, show["hosts"])
-    edition = str(meta.get("edition") or script_path.stem).strip()
-    edition_dir = home / "data" / edition
+    edition = script_edition(meta, script_path, home / DATA_DIR)
+    if not edition:
+        raise ConfigError(
+            f"{script_path}: no `edition` in the frontmatter, and the file is not inside "
+            "data/<edition>/. Add `edition: YYYY-MM-DD`."
+        )
+    edition_dir = home / DATA_DIR / edition
     sources = load_source_map(edition_dir)
 
     report = validate_script(text, show, sources)
@@ -465,20 +520,20 @@ def render(
     if subtitle:
         title = f"{title} · {subtitle}"
 
-    work = home / "cache" / "tts" / edition
-    if work.exists():
-        shutil.rmtree(work)
-    work.mkdir(parents=True)
-
-    pauses = show["audio"]
-    silence_line = work / "silence_line.wav"
-    silence_block = work / "silence_block.wav"
-    silence(int(pauses["line_pause_ms"]), silence_line)
-    silence(int(pauses["block_pause_ms"]), silence_block)
+    settings = show["audio"]
+    work = prepare_cache(home, edition)
+    silence_line = work / f"silence_{int(settings['line_pause_ms'])}.wav"
+    silence_block = work / f"silence_{int(settings['block_pause_ms'])}.wav"
+    for path, duration in (
+        (silence_line, settings["line_pause_ms"]),
+        (silence_block, settings["block_pause_ms"]),
+    ):
+        if not path.exists():
+            silence(int(duration), path)
 
     voices = {host["name"]: host for host in show["hosts"]}
     entries: list[Path] = []
-    provider = pauses["provider"]
+    reused = 0
     for index, segment in enumerate(segments):
         if segment["kind"] == "block":
             if entries:
@@ -487,18 +542,23 @@ def render(
         host = voices.get(segment["speaker"])
         if host is None:
             raise AudioError(f"no voice configured for {segment['speaker']}")
-        mp3 = work / f"segment_{index:04d}{'.wav' if provider == 'gemini' else '.mp3'}"
-        wav = work / f"segment_{index:04d}.wav"
-        print(f"  [{index:04d}] {segment['speaker']}: {segment['text'][:70]}...", file=sys.stderr)
-        if provider == "edge":
-            synth_edge(segment["text"], host["voice"], host["rate"], host["pitch"], mp3)
-        elif provider == "command":
-            synth_command(segment["text"], host["voice"], mp3, pauses["command"])
+        wav = work / f"{segment_key(segment['text'], host, settings)}.wav"
+        if wav.exists() and wav.stat().st_size > 0:
+            reused += 1
         else:
-            synth_http(provider, segment["text"], host, pauses, mp3)
-        to_wav(mp3, wav)
+            print(f"  [{index:04d}] {segment['speaker']}: {segment['text'][:70]}", file=sys.stderr)
+            # The provider decides the real format; ffmpeg reads the content, not the extension.
+            raw_ext = "mp3" if settings["provider"] in {"edge", "openai", "elevenlabs"} else "wav"
+            raw = work / f"{wav.stem}.raw.{raw_ext}"
+            try:
+                synthesise(segment["text"], host, settings, raw)
+                to_wav(raw, wav)
+            finally:
+                raw.unlink(missing_ok=True)
         entries.append(wav)
         entries.append(silence_line)
+    if reused:
+        print(f"  reused {reused} cached line(s)", file=sys.stderr)
 
     list_file = work / "concat.txt"
     list_file.write_text(
@@ -506,7 +566,7 @@ def render(
         encoding="utf-8",
     )
     ffmpeg = require("ffmpeg")
-    target = out_path or (home / "output" / f"{edition}.mp3")
+    target = out_path or (home / OUTPUT_DIR / f"{edition}.mp3")
     target.parent.mkdir(parents=True, exist_ok=True)
     run(
         [
@@ -519,7 +579,7 @@ def render(
             "-i",
             str(list_file),
             "-af",
-            f"loudnorm=I={pauses['loudness']}:TP=-1.5:LRA=11",
+            f"loudnorm=I={settings['loudness']}:TP=-1.5:LRA=11",
             "-ar",
             "44100",
             "-b:a",
@@ -543,4 +603,5 @@ def render(
         "sources": str(sources_file),
         "duration": round(duration, 1),
         "words": words,
+        "reused": reused,
     }
