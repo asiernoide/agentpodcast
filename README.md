@@ -1,3 +1,5 @@
+<img src=".github/assets/icon.svg" width="96" alt="Agent Podcast logo">
+
 # Agent Podcast
 
 **Feeds in, episode out.** A local-first newsroom for your AI agent. A small deterministic engine collects the feeds you choose, selects the stories, writes a dossier and validates the script. Your agent writes the episode and delivers it; a text-to-speech engine reads it. No server, no account, and the default voice engine (Edge TTS) needs no key.

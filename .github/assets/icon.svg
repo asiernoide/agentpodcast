@@ -1,0 +1,19 @@
+<svg role="img" aria-label="Agent Podcast" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#1e2347"/>
+<stop offset="1" stop-color="#0d1020"/>
+</linearGradient>
+<linearGradient id="acc" x1="0" y1="1" x2="1" y2="0">
+<stop offset="0" stop-color="#ff7a45"/>
+<stop offset="1" stop-color="#ffb347"/>
+</linearGradient>
+</defs>
+<rect width="512" height="512" rx="112" fill="url(#bg)"/>
+<g transform="translate(16,22)">
+<rect x="130.0" y="186.0" width="96" height="160" rx="48.0" fill="url(#acc)"/>
+<path d="M102.0 264.0V298.0A76.0 76.0 0 0 0 254.0 298.0V264.0M178 374.0v30M120.0 404.0h116" fill="none" stroke="#f4f1ea" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M178.0 124.0A142 142 0 0 1 320.0 266.0" fill="none" stroke="url(#acc)" stroke-width="30" stroke-linecap="round"/>
+<path d="M178.0 56.0A210 210 0 0 1 388.0 266.0" fill="none" stroke="url(#acc)" stroke-width="30" stroke-linecap="round" opacity=".75"/>
+</g>
+</svg>
