@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The first-run interview uses the agent's structured question tool when it has one (such as `AskUserQuestion` in Claude Code), in a few rounds with suggested options. Without one, it is still a single message, now with a suggested default for each question.
+
 ## [0.2.0] - 2026-11-25
 
 ### Fixed

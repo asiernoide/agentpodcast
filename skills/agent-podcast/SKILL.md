@@ -48,7 +48,7 @@ uv run "$SKILL_DIR/scripts/agentpodcast.py" --version
 
 ## First run: the interview
 
-Ask these questions in one compact message, not one by one. Adapt the wording; do not read them verbatim.
+Eight things to settle. Adapt the wording; do not read them verbatim.
 
 1. **Show title.**
 2. **Language.** Everything written in the show uses it. The engine, the script markers and this skill stay in English.
@@ -58,6 +58,17 @@ Ask these questions in one compact message, not one by one. Adapt the wording; d
 6. **Hosts.** One to three. Names must be one word (they become the script labels), plus a one-line character brief for each.
 7. **Voices.** Edge works without a key: run `voices --locale <locale>` and offer two or three candidates per host. If they want OpenAI, ElevenLabs or Gemini, set `audio.provider` and tell them which environment variable must hold the key (`OPENAI_API_KEY`, `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`); the voice is the provider's name or ID. Never ask them to paste a key into the chat or the YAML.
 8. **Delivery.** This chat through your own messaging tool, a folder, or both. Never assume a platform.
+
+**How to ask.** If your runtime has a tool for asking the user structured questions with selectable options (for example `AskUserQuestion` in Claude Code), use it: it is faster to answer than a questionnaire. Group the questions into a few rounds, because later answers depend on earlier ones and such tools take a handful of questions per call:
+
+- **Round 1: the basics.** Language, cadence, delivery time and length. Offer the language of this conversation first, `daily`, `weekdays` and `weekly`, two or three common times in the timezone this machine reports (say which one you assumed), and lengths such as 5, 10 and 15 minutes.
+- **Round 2: content.** Topics, with a multi-select of likely ones, and sources: "I have feed URLs or an OPML file" or "find feeds for these topics".
+- **Round 3: the show.** Title and hosts. Suggest two or three titles that fit the topics and language, and host line-ups (one, two or three hosts, each with a name and a one-line brief).
+- **Round 4: sound and delivery.** One question per host with two or three voices from `voices --locale <locale>`, and the delivery options.
+
+Put your recommended option first. Free text is still needed for feed URLs and custom names: say the user can type their own answer. Settle anything still open in a short follow-up.
+
+Without such a tool, ask everything in one compact message, not one by one, and give a suggested default for each question so the user can accept with a single reply.
 
 Then create the show:
 
