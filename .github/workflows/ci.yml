@@ -27,16 +27,23 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install ffmpeg (Windows)
         if: runner.os == 'Windows'
-        # The Chocolatey feed sometimes times out, and choco can then exit 0 without
-        # installing anything, so retry until ffmpeg is actually on PATH.
+        # A static build from BtbN/FFmpeg-Builds on GitHub Releases: the Chocolatey feed
+        # was down for minutes at a time (504s). Chocolatey stays as the fallback.
+        env:
+          FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip
         run: |
+          if curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "$RUNNER_TEMP/ffmpeg.zip" "$FFMPEG_URL"; then
+            unzip -q "$RUNNER_TEMP/ffmpeg.zip" -d "$RUNNER_TEMP/ffmpeg"
+            cygpath -w "$(ls -d "$RUNNER_TEMP"/ffmpeg/*/bin)" >> "$GITHUB_PATH"
+            exit 0
+          fi
+          echo "::warning::could not download ffmpeg from GitHub; trying Chocolatey"
           for attempt in 1 2 3; do
             choco install ffmpeg -y --no-progress || true
             command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && exit 0
-            echo "ffmpeg not installed (attempt $attempt); retrying in 30 s"
             sleep 30
           done
-          echo "::error::could not install ffmpeg with Chocolatey"
+          echo "::error::could not install ffmpeg"
           exit 1
       - name: Check ffmpeg
         run: ffmpeg -version | head -1 && ffprobe -version | head -1
