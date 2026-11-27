@@ -424,6 +424,17 @@ def probe_duration(path: Path) -> float:
         return 0.0
 
 
+def concat_entry(path: Path) -> str:
+    """One line of an ffmpeg concat list.
+
+    Inside single quotes the concat demuxer takes everything literally, so a quote
+    in the path (`C:\\Users\\O'Brien`) closes the string, is escaped outside it and
+    reopens it: `'\\''`, as in POSIX shells.
+    """
+    quoted = str(path.resolve()).replace("'", "'\\''")
+    return f"file '{quoted}'"
+
+
 def segments_from_blocks(blocks: list[dict[str, Any]], replacements: dict[str, str]) -> list[dict[str, Any]]:
     segments: list[dict[str, Any]] = []
     for block in blocks:
@@ -574,7 +585,7 @@ def render(
 
     list_file = work / "concat.txt"
     list_file.write_text(
-        "\n".join(f"file '{path.resolve()}'" for path in entries) + "\n",
+        "\n".join(concat_entry(path) for path in entries) + "\n",
         encoding="utf-8",
     )
     ffmpeg = require("ffmpeg")

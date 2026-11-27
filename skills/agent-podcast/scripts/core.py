@@ -171,6 +171,20 @@ def _as_float(value: Any, where: str, default: float) -> float:
         raise ConfigError(f"{where}: expected a number, got {value!r}") from exc
 
 
+BOOL_STRINGS = {"true": True, "yes": True, "on": True, "false": False, "no": False, "off": False}
+
+
+def _as_bool(value: Any, where: str, default: bool) -> bool:
+    """A real boolean. A quoted `"false"` is read as false, not as a non-empty string."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().casefold() in BOOL_STRINGS:
+        return BOOL_STRINGS[value.strip().casefold()]
+    raise ConfigError(f"{where}: expected true or false, got {value!r}")
+
+
 def _as_words(value: Any, where: str) -> list[str]:
     """A list of words or phrases. A bare string is an error, not a list of characters."""
     if value is None:
@@ -230,6 +244,11 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
     window_hours = _as_float(edition_raw.get("window_hours"), "edition.window_hours", 36.0)
     if window_hours <= 0:
         raise ConfigError("edition.window_hours: must be greater than 0")
+    half_life_hours = _as_float(
+        edition_raw.get("half_life_hours"), "edition.half_life_hours", DEFAULT_HALF_LIFE_HOURS
+    )
+    if half_life_hours <= 0:
+        raise ConfigError("edition.half_life_hours: must be greater than 0")
     target_stories = _as_int(edition_raw.get("target_stories"), "edition.target_stories", 8)
     if target_stories < 1:
         raise ConfigError("edition.target_stories: must be at least 1")
@@ -382,9 +401,7 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
         },
         "edition": {
             "window_hours": window_hours,
-            "half_life_hours": _as_float(
-                edition_raw.get("half_life_hours"), "edition.half_life_hours", DEFAULT_HALF_LIFE_HOURS
-            ),
+            "half_life_hours": half_life_hours,
             "target_stories": target_stories,
             "max_per_source": max_per_source,
         },
@@ -432,7 +449,7 @@ def validate_sources(data: dict[str, Any]) -> dict[str, Any]:
                 "url": _as_str(_require(source, "url", where), f"{where}.url").strip(),
                 "topic": _as_str(_require(source, "topic", where), f"{where}.topic").strip(),
                 "weight": _as_float(source.get("weight"), f"{where}.weight", 1.0),
-                "enabled": bool(source.get("enabled", True)),
+                "enabled": _as_bool(source.get("enabled"), f"{where}.enabled", True),
                 "exclude": _as_words(source.get("exclude"), f"{where}.exclude"),
                 "url_exclude": _as_words(source.get("url_exclude"), f"{where}.url_exclude"),
             }
@@ -451,8 +468,8 @@ def validate_sources(data: dict[str, Any]) -> dict[str, Any]:
                 "repo": repo,
                 "topic": _as_str(_require(project, "topic", where), f"{where}.topic").strip(),
                 "weight": _as_float(project.get("weight"), f"{where}.weight", 1.0),
-                "enabled": bool(project.get("enabled", True)),
-                "stable_only": bool(project.get("stable_only", True)),
+                "enabled": _as_bool(project.get("enabled"), f"{where}.enabled", True),
+                "stable_only": _as_bool(project.get("stable_only"), f"{where}.stable_only", True),
                 "max_age_days": (
                     None
                     if project.get("max_age_days") is None
