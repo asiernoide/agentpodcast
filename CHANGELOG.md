@@ -18,6 +18,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The README is shorter: a simplified diagram of the episode loop, install and quickstart, and links to `docs/` for the details. The detailed architecture diagram and the scheduled-run sequence moved to `docs/architecture.md`.
 - The first-run interview uses the agent's structured question tool when it has one (such as `AskUserQuestion` in Claude Code), in a few rounds with suggested options. Without one, it is still a single message, now with a suggested default for each question.
 
+### Fixed
+
+- A word list written as a bare string (`vetoes: gossip`) is rejected with the key name. Before, it was split into single characters, and a lone `s` or `a` vetoed or excluded almost every story. Applies to `keywords`, `impact_words`, `vetoes`, the `words` of `penalties` and `families`, and a feed's `exclude` and `url_exclude`. Penalty and family entries are validated too. (#16)
+
 ## [0.2.0] - 2026-11-25
 
 ### Fixed
