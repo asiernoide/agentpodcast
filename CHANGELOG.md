@@ -18,6 +18,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The README is shorter: a simplified diagram of the episode loop, install and quickstart, and links to `docs/` for the details. The detailed architecture diagram and the scheduled-run sequence moved to `docs/architecture.md`.
 - The first-run interview uses the agent's structured question tool when it has one (such as `AskUserQuestion` in Claude Code), in a few rounds with suggested options. Without one, it is still a single message, now with a suggested default for each question.
 
+### Removed
+
+- `scoring.undated_penalty`: entries without a reliable date are no longer scored. `doctor` points out the key if a show still has it. (#19)
+
 ### Fixed
 
 - A word list written as a bare string (`vetoes: gossip`) is rejected with the key name. Before, it was split into single characters, and a lone `s` or `a` vetoed or excluded almost every story. Applies to `keywords`, `impact_words`, `vetoes`, the `words` of `penalties` and `families`, and a feed's `exclude` and `url_exclude`. Penalty and family entries are validated too. (#16)
@@ -31,7 +35,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `collect` refuses to replace the selection of an edition that already has `script.md` or an mp3, unless `--force` is given. Before, collecting again silently pointed the script's `[Sources: ...]` ids at other stories. (#17)
 - The figure check compares units: `10%` is no longer supported by "a 10 billion deal", and `5000` no longer by "5 people". Conversions work both ways (`1,500,000` matches "1.5 million"), `percent` and `per cent` count as `%`, and numbers with several thousands separators (`1,500,000`, `1.500.000`) are parsed. (#20)
 - Word count and length estimates work for Chinese and Japanese scripts: two characters count as one word. Before, a long line without spaces counted as one word, so `check` always warned that the script was far too short. Dashes and punctuation on their own no longer count as words. (#21)
-- An item dated more than two hours in the future is treated as undated. Before, a wrong clock or an event listing kept full freshness until its date passed, possibly for weeks. A GitHub release with a future date is skipped, like an undated one. (#19)
+- Feed entries without a reliable date are dropped instead of entering every edition with a fixed freshness. The engine tries the entry's own dates (now also ISO 8601 strings feedparser could not parse), ignoring one more than two hours in the future, then a full date in the URL. Before, undated entries were always eligible, and a future date kept full freshness until it passed. (#19)
 
 ## [0.2.0] - 2026-11-25
 

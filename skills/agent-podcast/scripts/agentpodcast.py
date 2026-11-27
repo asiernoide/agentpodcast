@@ -37,6 +37,7 @@ from core import (
     CONFIG_DIR,
     DATA_DIR,
     OUTPUT_DIR,
+    RETIRED_KEYS,
     STATE_DIR,
     TEXT_ENCODING,
     VERSION,
@@ -210,10 +211,13 @@ def command_doctor(args: argparse.Namespace) -> int:
         fail(str(exc))
         return 1
 
-    for key in unknown_keys(
-        load_yaml(home / CONFIG_DIR / "show.yaml"), load_yaml(home / CONFIG_DIR / "sources.yaml")
-    ):
+    show_data = load_yaml(home / CONFIG_DIR / "show.yaml")
+    for key in unknown_keys(show_data, load_yaml(home / CONFIG_DIR / "sources.yaml")):
         warn(f"{key} is not a known key and is ignored (typo?)")
+    for key, reason in RETIRED_KEYS.items():
+        section, name = key.split(".", 1)
+        if isinstance(show_data.get(section), dict) and name in show_data[section]:
+            warn(f"show.yaml: `{key}` can be removed: {reason}")
     for entry in [*enabled, *projects]:
         if entry["topic"] not in show["topics"]:
             warn(

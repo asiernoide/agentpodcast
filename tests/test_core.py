@@ -189,9 +189,33 @@ def test_parse_feed_applies_window_and_excludes():
         "url_exclude": ["/deals/"],
     }
     items = core.parse_feed(raw, source, datetime.now(timezone.utc), 36)
-    assert [entry["title"] for entry in items] == ["AI model released", "Event next week"]
-    # A date far in the future is not trusted: the item is kept as undated.
-    assert items[1]["ts"] is None
+    # A date far in the future is not trusted, and with no other date the item is dropped.
+    assert [entry["title"] for entry in items] == ["AI model released"]
+
+
+def test_entries_without_a_feed_date_use_fallbacks_or_are_dropped():
+    now = datetime(2026, 11, 27, 9, 0, tzinfo=timezone.utc)
+    entries = [
+        ("Dated in the URL", "https://example.com/2026/11/26/story", ""),
+        ("ISO date in dc:date", "https://example.com/iso", "<dc:date>2026-11-27T06:00Z</dc:date>"),
+        ("Old date in the URL", "https://example.com/2026-10-01/old", ""),
+        ("No date at all", "https://example.com/evergreen", ""),
+        ("Month only in the URL", "https://example.com/2026/11/vague", ""),
+    ]
+    raw = (
+        '<?xml version="1.0"?><rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>'
+        + "".join(f"<item><title>{t}</title><link>{u}</link>{extra}</item>" for t, u, extra in entries)
+        + "</channel></rss>"
+    ).encode("utf-8")
+    items = core.parse_feed(raw, {"id": "s", "name": "S"}, now, 36)
+    assert {entry["title"]: entry["ts"] for entry in items} == {
+        "Dated in the URL": "2026-11-26T12:00:00+00:00",
+        "ISO date in dc:date": "2026-11-27T06:00:00+00:00",
+    }
+    # An ISO string feedparser left unparsed is read by the engine itself.
+    assert core.parse_date({"published": "2026-11-27T06:00:00Z"}) == datetime(2026, 11, 27, 6, tzinfo=timezone.utc)
+    # A URL dated today in an earlier time zone is never later than now.
+    assert core.date_from_url("https://example.com/2026/11/28/x", now) == now
 
 
 def test_exclude_matches_whole_words():

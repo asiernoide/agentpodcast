@@ -110,6 +110,10 @@ SHOW_KEYS: dict[str, set[str] | None] = {
         "line_pause_ms", "block_pause_ms", "loudness", "replacements",
     },
 }
+# Keys that used to mean something. doctor explains them instead of calling them typos.
+RETIRED_KEYS = {
+    "scoring.undated_penalty": "entries without a reliable date are now dropped, so it has no effect",
+}
 SOURCE_KEYS = {"id", "name", "url", "topic", "weight", "enabled", "exclude", "url_exclude"}
 PROJECT_KEYS = {"id", "name", "repo", "topic", "weight", "enabled", "stable_only", "max_age_days"}
 
@@ -351,9 +355,6 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
         "penalties": penalties,
         "families": families,
         "vetoes": _as_words(scoring_raw.get("vetoes"), "scoring.vetoes"),
-        "undated_penalty": _as_float(
-            scoring_raw.get("undated_penalty"), "scoring.undated_penalty", DEFAULT_UNDATED_PENALTY
-        ),
     }
 
     audio_raw = data.get("audio") or {}
@@ -579,28 +580,69 @@ def parse_date(entry: Any) -> datetime | None:
                 return datetime(*value[:6], tzinfo=timezone.utc)
             except (TypeError, ValueError):
                 continue
+    # feedparser could not read the string: try RFC 822 and ISO 8601 ourselves.
+    from email.utils import parsedate_to_datetime
+
     for key in ("published", "updated", "created"):
-        value = entry.get(key)
+        value = str(entry.get(key) or "").strip()
         if not value:
             continue
-        try:
-            from email.utils import parsedate_to_datetime
-
-            parsed = parsedate_to_datetime(str(value))
+        for parser in (parsedate_to_datetime, lambda text: datetime.fromisoformat(text.replace("Z", "+00:00"))):
+            try:
+                parsed = parser(value)
+            except (TypeError, ValueError, OverflowError, IndexError):
+                continue
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=timezone.utc)
             return parsed.astimezone(timezone.utc)
-        except (TypeError, ValueError, OverflowError):
-            continue
     return None
+
+
+URL_DATE_RE = re.compile(
+    r"(?<!\d)(?P<year>20\d\d)(?P<sep>[/-])(?P<month>0[1-9]|1[0-2])(?P=sep)(?P<day>0[1-9]|[12]\d|3[01])(?!\d)"
+)
+
+
+def date_from_url(url: str, now: datetime) -> datetime | None:
+    """The publication day many news sites put in the path (`/2026/11/27/`, `/2026-11-27/`).
+
+    Only a full date counts; a year and month alone are too vague for a window of
+    hours. The time of day is unknown, so it is taken as midday UTC, and never later
+    than `now` (a site in an earlier time zone may already be on tomorrow's date).
+    """
+    from urllib.parse import urlsplit
+
+    match = URL_DATE_RE.search(urlsplit(url).path)
+    if not match:
+        return None
+    try:
+        day = datetime(
+            int(match.group("year")), int(match.group("month")), int(match.group("day")), 12,
+            tzinfo=timezone.utc,
+        )
+    except ValueError:  # 2026-02-30
+        return None
+    if day.date() > (now + timedelta(days=1)).date():
+        return None
+    return min(day, now)
+
+
+def entry_date(entry: Any, url: str, now: datetime) -> datetime | None:
+    """The most reliable publication date for a feed entry, or None if there is none.
+
+    The entry's own dates come first; a date far in the future is not trusted. Then
+    the date in the URL. An entry without a reliable date is dropped by the caller,
+    so an old story with no date cannot slip into every edition.
+    """
+    return plausible_date(parse_date(entry), now) or date_from_url(url, now)
 
 
 def plausible_date(published: datetime | None, now: datetime) -> datetime | None:
     """The date, or None when it lies in the future beyond a small tolerance.
 
     A future date (a wrong clock, an event listing, a scheduled post) would otherwise
-    keep full freshness until it passes, possibly for weeks. Such an item is kept and
-    treated as undated. The tolerance absorbs ordinary clock skew between servers.
+    keep full freshness until it passes, possibly for weeks, so it is not trusted.
+    The tolerance absorbs ordinary clock skew between servers.
     """
     if published is not None and published > now + timedelta(hours=FUTURE_TOLERANCE_HOURS):
         return None
@@ -669,11 +711,9 @@ def parse_feed(
         summary = entry_summary(entry)
         if any(matches(f"{title} {summary}", word) for word in excludes):
             continue
-        published = plausible_date(parse_date(entry), now)
-        if published is not None:
-            age_hours = (now - published).total_seconds() / 3600.0
-            if age_hours > window_hours:
-                continue
+        published = entry_date(entry, url, now)
+        if published is None or (now - published).total_seconds() / 3600.0 > window_hours:
+            continue
         items.append(
             {
                 "title": title,
@@ -709,7 +749,7 @@ def parse_github_releases(
         title = clean_html(str(entry.get("title", "")), limit=200)
         if not title or (stable_only and unstable.search(title)):
             continue
-        published = plausible_date(parse_date(entry), now)
+        published = entry_date(entry, str(entry.get("link", "")), now)
         if published is None:
             continue
         if (now - published).total_seconds() / 3600.0 > max_age:
@@ -760,7 +800,9 @@ def score_item(item: dict[str, Any], show: dict[str, Any], now: datetime) -> dic
     published = datetime.fromisoformat(item["ts"]) if item.get("ts") else None
     if published is None:
         age_hours = None
-        freshness = float(scoring.get("undated_penalty", DEFAULT_UNDATED_PENALTY))
+        # collect drops entries without a reliable date; this only covers items built
+        # by hand (tests, custom source maps).
+        freshness = DEFAULT_UNDATED_PENALTY
     else:
         age_hours = max(0.0, (now - published).total_seconds() / 3600.0)
         half_life = float(show["edition"].get("half_life_hours", DEFAULT_HALF_LIFE_HOURS))
