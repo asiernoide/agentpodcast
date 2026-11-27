@@ -516,6 +516,19 @@ def test_check_uses_the_edition_of_the_script(home, capsys):
     assert code == 0, capsys.readouterr().out
 
 
+def test_files_saved_with_a_bom_are_read(home, capsys):
+    # Windows Notepad and other editors may start UTF-8 files with a byte order mark.
+    config = home / "config" / "show.yaml"
+    config.write_text(config.read_text(encoding="utf-8"), encoding="utf-8-sig")
+    path = home / "draft.md"
+    path.write_text(
+        script("## 01 · Hi\nANA: One.\nBO: Two.\n[Sources: 1]\n", subtitle="With a BOM"),
+        encoding="utf-8-sig",
+    )
+    assert agentpodcast.main(["check", str(path), "--home", str(home)]) == 0
+    assert "Subtitle: With a BOM" in capsys.readouterr().out
+
+
 def test_bad_frontmatter_is_a_clean_error(home, capsys):
     path = home / "bad.md"
     path.write_text("---\n: [bad\n---\n", encoding="utf-8")

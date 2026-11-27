@@ -38,6 +38,7 @@ from core import (
     DATA_DIR,
     OUTPUT_DIR,
     STATE_DIR,
+    TEXT_ENCODING,
     VERSION,
     ConfigError,
     ScriptError,
@@ -432,7 +433,7 @@ def command_brief(args: argparse.Namespace) -> int:
     for extra_path in args.extra or []:
         path = Path(extra_path)
         if path.exists():
-            extra_parts.append(path.read_text(encoding="utf-8").strip())
+            extra_parts.append(path.read_text(encoding=TEXT_ENCODING).strip())
         else:
             warn(f"extra file not found: {extra_path}")
     brief = render_brief(show, edition, selected, "\n\n".join(extra_parts))
@@ -451,9 +452,9 @@ def command_check(args: argparse.Namespace) -> int:
     script = Path(args.script)
     if not script.exists():
         raise ConfigError(f"script not found: {script}")
-    text = script.read_text(encoding="utf-8")
+    text = script.read_text(encoding=TEXT_ENCODING)
     if args.sources:
-        payload = json.loads(Path(args.sources).read_text(encoding="utf-8"))
+        payload = json.loads(Path(args.sources).read_text(encoding=TEXT_ENCODING))
         sources = {int(key): value for key, value in payload.items()}
     else:
         edition = check_edition(
