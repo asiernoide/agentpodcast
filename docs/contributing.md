@@ -42,7 +42,7 @@ pytest -q
 
 Tests use fixtures and never touch the network. The audio tests need `ffmpeg` on `PATH`.
 
-CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) compiles the scripts and runs the suite on the oldest and newest supported Python versions.
+CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) compiles the scripts and runs the suite on Linux and Windows, each with the oldest and newest supported Python versions.
 
 ## Documentation
 

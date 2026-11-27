@@ -10,6 +10,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Issue templates for bug reports and feature requests, with links to the troubleshooting guide and the configuration reference. They set the GitHub issue type (`Bug` or `Feature`) as well as the label.
 - A `docs/` folder with guides for people: architecture, how stories are selected, install (including Windows and running without `uv`), scheduling, voices, a worked example and contributing.
+- CI also runs on Windows, with Python 3.10 and 3.13.
+- `SKILL.md` gives the Windows commands for running without `uv` (the venv keeps its interpreter in `Scripts\`, not `bin/`).
 
 ### Changed
 

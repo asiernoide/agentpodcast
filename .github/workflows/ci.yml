@@ -6,24 +6,35 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         # The oldest supported version and the newest.
         python-version: ["3.10", "3.13"]
+    defaults:
+      run:
+        # Bash on every runner (Git Bash on Windows), so the same commands and globs work.
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install ffmpeg
+      - name: Install ffmpeg (Linux)
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - name: Check ffmpeg
+        run: ffmpeg -version | head -1 && ffprobe -version | head -1
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install feedparser pyyaml pytest
+          python -m pip install feedparser pyyaml pytest
       - name: Compile the scripts
         run: python -m py_compile skills/agent-podcast/scripts/*.py
       - name: Run the tests
-        run: pytest -q
+        run: python -m pytest -q
