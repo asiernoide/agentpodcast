@@ -2,6 +2,7 @@ name: Bug report
 description: Something in the engine or the skill does not work as documented.
 title: "[Bug] "
 labels: ["bug"]
+type: Bug
 body:
   - type: markdown
     attributes:
