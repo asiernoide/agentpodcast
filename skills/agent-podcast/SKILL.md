@@ -30,12 +30,23 @@ A local-first newsroom for one person. The engine collects feeds, scores and sel
 - The engine's dependencies are declared inside the script: `feedparser`, `PyYAML`, `edge-tts`.
 - `uv` runs it with those dependencies (`uv run <script>`). If `uv` is missing, create a venv once and use its interpreter wherever this file says `uv run`:
 
+macOS and Linux:
+
 ```bash
 python3 -m venv ~/.local/share/agentpodcast/venv
 ~/.local/share/agentpodcast/venv/bin/pip install feedparser pyyaml edge-tts
 ```
 
 Then `uv run X.py` becomes `~/.local/share/agentpodcast/venv/bin/python X.py`.
+
+Windows (PowerShell; the interpreter is usually `py` or `python`, and the venv keeps its executables in `Scripts\`, not `bin/`):
+
+```powershell
+py -m venv "$env:LOCALAPPDATA\agentpodcast\venv"
+& "$env:LOCALAPPDATA\agentpodcast\venv\Scripts\pip.exe" install feedparser pyyaml edge-tts
+```
+
+Then `uv run X.py` becomes `& "$env:LOCALAPPDATA\agentpodcast\venv\Scripts\python.exe" X.py`.
 
 ## Two copies of the engine
 
