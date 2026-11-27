@@ -24,6 +24,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Scripts, the YAML config and `brief --extra` files saved with a UTF-8 byte order mark (Windows Notepad and others add one) are read correctly. Before, the BOM hid the script's frontmatter, so `subtitle` and `edition` were silently lost. (#18)
 - `[Sources: 1-4]` cites 1, 2, 3 and 4 (hyphen or dash). Before, it was read as 1 and 4. Anything that is not an id or a range (`[Sources: 1 and 4]`) is now an error, and a second `[Sources: ...]` line in a block adds to the first instead of replacing it. (#23)
 - On Windows, `audio.provider: command` no longer crashes with `UnicodeEncodeError` when a line in a non-Latin script is sent on standard input. Text to and from every external tool (ffmpeg, edge-tts, the TTS command) is UTF-8 on every system instead of the locale code page. (#24)
+- `edition.half_life_hours: 0` (or less) is a configuration error instead of a crash with a traceback in `collect`. (#26)
+- `brief` and `check` without `--edition` pick the edition collected most recently, by its `generated_at`. Before, they sorted folder names, so a custom label such as `special` always won over today's date. (#26)
+- `render` works when the show directory's path contains a single quote (`C:\Users\O'Brien\...`): the ffmpeg concat list escapes it. (#26)
+- `enabled` and `stable_only` written as quoted strings are read as booleans: `"false"` means false. Before, any non-empty string meant true. Values other than true/false, yes/no or on/off are an error. (#26)
 
 ## [0.2.0] - 2026-11-25
 
