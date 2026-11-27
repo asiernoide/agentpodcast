@@ -8,7 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Issue templates for bug reports and feature requests, with links to the troubleshooting guide and the configuration reference.
+- Issue templates for bug reports and feature requests, with links to the troubleshooting guide and the configuration reference. They set the GitHub issue type (`Bug` or `Feature`) as well as the label.
 
 ### Changed
 
