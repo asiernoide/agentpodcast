@@ -134,6 +134,7 @@ Write the schedule in the user's timezone, or convert it if the scheduler runs i
 - **TTS needs network.** If synthesis fails, run `render` again: lines that already worked are reused. If it still fails, say so instead of shipping a half episode.
 - **`check` warnings are not bugs.** They are the list of claims to verify.
 - **No secrets in YAML.** Keys belong in the environment; the engine has no credentials of its own.
+- **`collect` will not replace the selection under a written script.** The ids in `[Sources: ...]` are positions in `selected.json`. If the edition already has `script.md` or an mp3, `collect` refuses; carry on from the existing selection (a retried scheduled run does exactly that). Use `--force` only when the user wants a new selection, and then rewrite the script from the new `brief.md`.
 - **Do not hand-edit `state/editions.json`.** Episode numbers are assigned by `render`. If a test render took a number, tell the user and let them decide.
 - **Update the engine from the skill, not from the show.** `uv run "$SKILL_DIR/scripts/agentpodcast.py" init --home <show> --update`.
 

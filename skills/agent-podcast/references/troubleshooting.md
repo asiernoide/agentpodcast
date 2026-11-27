@@ -4,6 +4,10 @@
 
 One dead feed is normal: DNS fails, a site moves, a feed returns 403. `doctor` shows it as a warning, and `collect` records it under `errors` and carries on. Only when no feed responds does `doctor` fail. Open the URL in a browser; if it is gone, disable it (`enabled: false`) or replace it. Do not remove every source because one failed.
 
+## `collect` says the edition already has a script
+
+The ids in `[Sources: ...]` are positions in `data/<edition>/selected.json`, so `collect` will not replace the selection of an edition that already has `script.md` or an mp3. Keep going with the existing selection (`check`, `render`). If you really want new stories for the same date, run `collect --force` and rewrite the script from the new `brief.md`; for a separate episode, use `collect --date <label>`.
+
 ## `edge-tts` fails or produces no audio
 
 - It needs network access to Microsoft's speech endpoint.

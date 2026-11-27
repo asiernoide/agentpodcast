@@ -321,6 +321,20 @@ def command_collect(args: argparse.Namespace) -> int:
     now = datetime.now(timezone.utc)
     edition = check_edition(args.date or now.astimezone().strftime("%Y-%m-%d"))
     out_dir = home / DATA_DIR / edition
+    # The ids in a script's [Sources: ...] lines are positions in selected.json, so a
+    # new selection under a written script would silently point them at other stories.
+    written = [
+        path
+        for path in (out_dir / "script.md", home / OUTPUT_DIR / f"{edition}.mp3")
+        if path.exists()
+    ]
+    if written and not getattr(args, "force", False):
+        raise ConfigError(
+            f"edition {edition} already has {', '.join(str(path) for path in written)}. "
+            "Its source ids refer to the current selection, so collecting again would "
+            "point them at other stories. Use the existing selection, collect a new "
+            "edition with --date, or pass --force and rewrite the script."
+        )
     out_dir.mkdir(parents=True, exist_ok=True)
 
     socket.setdefaulttimeout(25)
@@ -599,6 +613,11 @@ def build_parser() -> argparse.ArgumentParser:
     collect.add_argument("--date", help="edition label (YYYY-MM-DD, default: today)")
     collect.add_argument("--show-all", action="store_true", help="also print dropped stories")
     collect.add_argument("--quiet", action="store_true", help="only print the output path")
+    collect.add_argument(
+        "--force",
+        action="store_true",
+        help="replace the selection even if the edition already has a script or an mp3",
+    )
     collect.set_defaults(func=command_collect)
 
     brief = subparsers.add_parser("brief", help="write the dossier for the writer")

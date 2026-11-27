@@ -28,6 +28,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `brief` and `check` without `--edition` pick the edition collected most recently, by its `generated_at`. Before, they sorted folder names, so a custom label such as `special` always won over today's date. (#26)
 - `render` works when the show directory's path contains a single quote (`C:\Users\O'Brien\...`): the ffmpeg concat list escapes it. (#26)
 - `enabled` and `stable_only` written as quoted strings are read as booleans: `"false"` means false. Before, any non-empty string meant true. Values other than true/false, yes/no or on/off are an error. (#26)
+- `collect` refuses to replace the selection of an edition that already has `script.md` or an mp3, unless `--force` is given. Before, collecting again silently pointed the script's `[Sources: ...]` ids at other stories. (#17)
 
 ## [0.2.0] - 2026-11-25
 

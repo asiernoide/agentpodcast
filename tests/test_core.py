@@ -561,6 +561,20 @@ def test_files_saved_with_a_bom_are_read(home, capsys):
     assert "Subtitle: With a BOM" in capsys.readouterr().out
 
 
+def test_collect_does_not_replace_the_selection_under_a_script(home, capsys, monkeypatch):
+    edition = home / "data" / "2026-11-25"
+    (edition / "script.md").write_text(script("## 01 · Hi\nANA: a\nBO: b\n[Sources: 1]\n"), encoding="utf-8")
+    before = (edition / "selected.json").read_text(encoding="utf-8")
+    args = ["collect", "--home", str(home), "--date", "2026-11-25", "--quiet"]
+    assert agentpodcast.main(args) == 2
+    assert "--force" in capsys.readouterr().err
+    assert (edition / "selected.json").read_text(encoding="utf-8") == before
+
+    monkeypatch.setattr(agentpodcast, "fetch", lambda url: rss([("New story", "https://e.com/n", 1, "x")]))
+    assert agentpodcast.main(args + ["--force"]) == 0
+    assert "New story" in (edition / "selected.json").read_text(encoding="utf-8")
+
+
 def test_bad_frontmatter_is_a_clean_error(home, capsys):
     path = home / "bad.md"
     path.write_text("---\n: [bad\n---\n", encoding="utf-8")
