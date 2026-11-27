@@ -1,0 +1,62 @@
+name: Feature request
+description: Suggest an improvement to the engine, the skill or the docs.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The project is local-first and the engine never calls a model: selection and
+        validation stay deterministic, judgement and prose belong to the agent.
+        Proposals that keep that split are the easiest to accept.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Collection and selection (collect)
+        - Brief
+        - Script validation (check)
+        - Audio and TTS (render)
+        - Delivery and publishing
+        - Configuration and doctor
+        - The skill (agent instructions)
+        - Documentation
+        - Tests and CI
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is missing or hard today? A concrete situation helps more than a general idea.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should change? New commands, config keys or output files are welcome as examples.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other ways to solve it, including what you do today as a workaround.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How do we know it is done? Tests, docs, behaviour that must not change.
+      placeholder: |
+        - ...
+        - Tests with fixtures, no network.
+        - `config.md` documents the new key.
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to work on this myself.
