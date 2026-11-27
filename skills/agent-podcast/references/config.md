@@ -29,8 +29,14 @@ Schema version. Keep it at `1`.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `window_hours` | number | `36` | A story older than this is not eligible. |
-| `half_life_hours` | number | `18` | Hours until a story's freshness score halves. Must be greater than 0. |
+| `window` | string | `since_last` | `since_last`: stories since the last rendered episode, plus `overlap_hours`. `fixed`: always the last `window_hours`. |
+| `window_hours` | number | `36` | The first episode's window, and every window in `fixed` mode. |
+| `overlap_hours` | number | `12` | Extra hours before the last episode's collection, for items that reach a feed after their date. |
+| `max_window_hours` | number | `168` | Longest window for one episode, after a long break. The next episode starts from this one as usual. |
+| `fresh_hours` | number | `48` (`0` in `fixed` mode) | Stories younger than this keep full freshness. |
+| `half_life_hours` | number | half the window (`18` in `fixed` mode) | Past `fresh_hours`, hours until freshness halves. Must be greater than 0. |
+
+With the defaults, a daily show gets the same 36-hour window as before (24 h since the last episode plus 12 h of overlap), with every story at full freshness, so they compete on relevance alone. A show every three days gets an 84-hour window. `collect`, `brief` and `doctor` say which window they use and why; `collect --hours` overrides it. How it works: `docs/selection.md` in the repository.
 | `target_stories` | integer | `8` | Maximum stories in the dossier. |
 | `max_per_source` | integer | `2` | Maximum stories from one feed. |
 

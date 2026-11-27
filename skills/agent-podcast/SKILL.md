@@ -100,7 +100,7 @@ Fix every `[FAIL]` before producing anything. `[WARN]` lines are worth reading (
 
 Work from the show directory, with the show's copy of the engine (`uv run scripts/agentpodcast.py <command>`).
 
-1. **Collect.** `collect` fetches the feeds, scores, clusters and selects. It writes `data/<edition>/selected.json` and `candidates.json`. The edition is today's date on this machine's clock.
+1. **Collect.** `collect` fetches the feeds, scores, clusters and selects. It writes `data/<edition>/selected.json` and `candidates.json`. The edition is today's date on this machine's clock. The window covers the time since the last rendered episode plus 12 hours, so it follows the cadence by itself. If the last episode is more than a week old, `doctor` warns that the window will be capped at a week: when the user is here, ask first whether to produce a capped episode, use another window (`collect --hours N`) or skip; in a scheduled run, go ahead and mention it in the delivery.
 2. **Brief.** `brief` writes `data/<edition>/brief.md`: the stories, their summaries, links and the script format.
 3. **Write.** Read `brief.md`. Open the original links for the stories that matter and verify the facts you intend to use. Write `data/<edition>/script.md` in the show language.
 4. **Check.** `check data/<edition>/script.md`. Fix every error. Read the warnings: a figure that is not in the cited summaries must be verified or removed.
@@ -130,6 +130,7 @@ Write the schedule in the user's timezone, or convert it if the scheduler runs i
 
 ## Pitfalls
 
+- **Do not tune the window to the cadence.** It follows the time since the last episode by itself; `window_hours` only sets the first episode's window. Use `collect --hours` for a one-off.
 - **A dead feed does not stop the edition.** `collect` lists it under `errors` and carries on; `doctor` only warns. Do not edit the config because of one transient DNS failure.
 - **TTS needs network.** If synthesis fails, run `render` again: lines that already worked are reused. If it still fails, say so instead of shipping a half episode.
 - **`check` warnings are not bugs.** They are the list of claims to verify.

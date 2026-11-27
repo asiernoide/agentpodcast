@@ -20,10 +20,21 @@ show:
   style: "Two hosts, plain language, no filler. Explain why each story matters."
 
 edition:
-  # A story older than this is not eligible.
+  # Which stories are eligible. `since_last` (default): everything since the last
+  # rendered episode, plus `overlap_hours`, so the window follows your cadence.
+  # `fixed`: always the last `window_hours`.
+  window: since_last
+  # The window of the first episode, and of every episode in `fixed` mode.
   window_hours: 36
-  # How fast a story loses value with age (hours until half score).
-  half_life_hours: 18
+  # Extra hours before the last episode, for items that reach a feed late.
+  overlap_hours: 12
+  # After a long break, one episode never reaches further back than this (a week).
+  max_window_hours: 168
+  # Freshness: full for stories younger than `fresh_hours` (48 by default), then
+  # halving every `half_life_hours` (half the window by default). Leave both unset
+  # unless you want to tune them.
+  # fresh_hours: 48
+  # half_life_hours: 42
   # Maximum stories in the dossier.
   target_stories: 8
   # No single feed can take more than this many slots.

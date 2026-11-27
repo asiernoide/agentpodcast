@@ -45,7 +45,9 @@ from core import (
     ScriptError,
     check_edition,
     cluster_items,
+    collection_window,
     iso,
+    last_collection,
     load_ledger,
     load_show,
     load_yaml,
@@ -254,6 +256,22 @@ def command_doctor(args: argparse.Namespace) -> int:
     for host in show["hosts"]:
         ok(f"host {host['name']} · voice {host['voice']}")
 
+    now = datetime.now(timezone.utc)
+    window = edition_window(home, show, now.astimezone().strftime("%Y-%m-%d"), now)
+    if window["capped"]:
+        warn(
+            f"next window: {window['reason']}. Ask the user before collecting if they are "
+            "here; a scheduled run goes ahead with the capped window"
+        )
+    else:
+        ok(f"next window: {window['hours']:g} h, {window['reason']}")
+    edition_cfg = show_data.get("edition") if isinstance(show_data.get("edition"), dict) else {}
+    if show["edition"]["window"] == "since_last" and edition_cfg.get("half_life_hours") == 18:
+        warn(
+            "show.yaml: `edition.half_life_hours: 18` is the old template value; remove it so "
+            "the half-life follows the window (half its length)"
+        )
+
     try:
         (home / OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
         probe = home / OUTPUT_DIR / ".write-test"
@@ -310,6 +328,22 @@ def fetch(url: str, tries: int = 3, timeout: int = 20) -> bytes:
     raise RuntimeError(f"{type(last).__name__}: {last}") from last
 
 
+def edition_window(
+    home: Path, show: dict[str, Any], edition: str, now: datetime, hours: float | None = None
+) -> dict[str, Any]:
+    """The collection window for `edition`, anchored on the last rendered episode."""
+    last = last_collection(home, exclude=edition)
+    window = collection_window(show["edition"], now, last[2] if last else None, hours)
+    if last and not hours and show["edition"]["window"] == "since_last":
+        window["since"] = {"edition": last[0], "number": last[1], "collected_at": iso(last[2])}
+        if not window["capped"]:
+            window["reason"] = (
+                f"since episode #{last[1]} ({last[0]}), collected {iso(last[2])}, "
+                f"plus {show['edition']['overlap_hours']:g} h overlap"
+            )
+    return window
+
+
 def command_collect(args: argparse.Namespace) -> int:
     home = resolve_home(args.home)
     show = load_show(home)
@@ -319,11 +353,15 @@ def command_collect(args: argparse.Namespace) -> int:
     if not sources and not projects:
         raise ConfigError("no enabled sources: add feeds to config/sources.yaml")
 
-    hours = args.hours or float(show["edition"]["window_hours"])
     if args.target:
         show["edition"]["target_stories"] = args.target
     now = datetime.now(timezone.utc)
     edition = check_edition(args.date or now.astimezone().strftime("%Y-%m-%d"))
+    window = edition_window(home, show, edition, now, args.hours)
+    hours = window["hours"]
+    # Scoring reads the effective freshness settings for this window.
+    show["edition"]["fresh_hours"] = window["fresh_hours"]
+    show["edition"]["half_life_hours"] = window["half_life_hours"]
     out_dir = home / DATA_DIR / edition
     # The ids in a script's [Sources: ...] lines are positions in selected.json, so a
     # new selection under a written script would silently point them at other stories.
@@ -377,6 +415,7 @@ def command_collect(args: argparse.Namespace) -> int:
         "edition": edition,
         "generated_at": iso(now),
         "window_hours": hours,
+        "window": window,
         "stats": {
             "feeds": len(sources),
             "projects": len(projects),
@@ -393,7 +432,7 @@ def command_collect(args: argparse.Namespace) -> int:
     )
     (out_dir / "selected.json").write_text(
         json.dumps(
-            {"edition": edition, "generated_at": iso(now), "selected": selected},
+            {"edition": edition, "generated_at": iso(now), "window": window, "selected": selected},
             ensure_ascii=False,
             indent=2,
         ),
@@ -408,6 +447,9 @@ def command_collect(args: argparse.Namespace) -> int:
         f"\nEdition {edition} · {hours:g} h window · {len(items)} items from "
         f"{len(sources)} feed(s) and {len(projects)} project(s)"
     )
+    say(f"Window: {window['reason']}")
+    if window["capped"]:
+        warn("the window was capped: this episode does not cover the whole time since the last one")
     if errors:
         say(f"Sources down: {', '.join(error['id'] for error in errors)}")
     if vetoed:
@@ -468,7 +510,7 @@ def command_brief(args: argparse.Namespace) -> int:
             extra_parts.append(path.read_text(encoding=TEXT_ENCODING).strip())
         else:
             warn(f"extra file not found: {extra_path}")
-    brief = render_brief(show, edition, selected, "\n\n".join(extra_parts))
+    brief = render_brief(show, edition, selected, "\n\n".join(extra_parts), payload.get("window"))
     target = edition_dir / "brief.md"
     target.write_text(brief, encoding="utf-8")
     say(str(target))
