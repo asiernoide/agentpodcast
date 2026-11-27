@@ -54,35 +54,32 @@ score = source weight × topic weight × freshness × keyword boost × impact bo
 |---|---|
 | source weight | the feed's `weight` (default 1.0) |
 | topic weight | the topic's `weight` in `show.yaml` (0.5 for an undeclared topic) |
-| freshness | 1.0 until `fresh_hours` (48), then down towards `freshness_floor` (0.75): see below |
+| freshness | 1.0 when the window is anchored on the last episode; otherwise `0.5 ^ (age / half_life_hours)`: see below |
 | keyword boost | `+interest_step` per topic keyword found, up to `interest_cap` |
 | impact boost | `+impact_step` per `impact_words` entry found, up to `impact_cap` |
 | penalties | each matching `penalties` rule multiplies by its `factor` |
 
 ### How freshness works
 
-The window already decides which stories are current enough to be in the episode. Inside it, an episode should carry the most important stories of the period, not the latest ones, so age is kept as a small factor that mostly breaks ties.
+It depends on whether the window is anchored on the previous episode.
+
+**Recurring episodes: age does not count.** A window that starts at the last episode already holds exactly the news since then, and nothing older. Inside it, an episode should carry the most important stories of the period, not the latest ones: a story from Monday is not worse than one from Wednesday because it is older, and a story from midnight should not lose to one from 7 a.m. So every story in an anchored window has freshness 1.0, and topic, keywords, impact words and sources decide. This holds for any cadence, and for an episode capped after a long break.
+
+**Episodes that are not anchored: newer first.** The first episode of a show, a run with `collect --hours`, and every run in `fixed` mode use an arbitrary span counted back from now. There, a newer story is worth more:
 
 ```
-freshness = 1.0                                                     while age <= fresh_hours
-freshness = floor + (1 - floor) × 0.5 ^ ((age - fresh_hours) / half_life_hours)   after that
+freshness = 0.5 ^ (age / half_life_hours)
 ```
 
-- **A plateau.** Every story younger than `fresh_hours` (48) keeps full freshness. Without it, a story from midnight would always lose to one from 7 a.m. the same morning, only for being a few hours older, which is not a news judgement. The plateau must stay above one or two days for that to hold; with the defaults it covers the whole window of a daily show.
-- **A gentle decay.** Past the plateau, the distance to the floor halves every `half_life_hours`, which defaults to half the window, so a longer window does not bury its first days.
-- **A floor.** Freshness never goes below `freshness_floor` (0.75). Age can then cost a story at most a factor of 1.33, about one topic keyword (×1.3). Topic, keywords and impact words, which can multiply a score by up to 2.2 and 1.8, always weigh more than age.
+`half_life_hours` defaults to half the window: 18 hours for the usual 36, so a story from 6 hours ago keeps 0.79, one from 18 hours 0.5 and one from 36 hours 0.25. Setting it in `show.yaml` changes the rate for these episodes only; anchored episodes ignore it.
 
-| Cadence | Window | Half-life | Freshness of the oldest story |
-|---|---|---|---|
-| Daily | 36 h | 18 h | 1.0 (all inside the plateau) |
-| Every three days | 84 h | 42 h | 0.89 |
-| Weekly (capped) | 168 h | 84 h | 0.84 |
-
-Setting `fresh_hours`, `half_life_hours` or `freshness_floor` in `show.yaml` replaces these defaults: a lower floor favours recent stories more, a floor close to 1 almost ignores age. In `fixed` mode the defaults are the old ones: no plateau, no floor and a half-life of 18 hours.
+Where recency matters inside an anchored window is within one story, not between stories: see the next section.
 
 ## 3. Cluster
 
-Items from different feeds whose headlines share enough words become one story. The story keeps the best-scored headline and link, lists the other sources as "also covered by", and gets a corroboration boost of `corroboration_step` per extra source, up to `corroboration_cap`.
+Items from different feeds whose headlines share enough words become one story. Concretely, two headlines join when at least 55% of their significant words are shared (Jaccard similarity, ignoring case, accents and common glue words in several languages), and only across feeds: two items from the same feed are never merged. The story gets a corroboration boost of `corroboration_step` per extra source, up to `corroboration_cap`.
+
+The story keeps its best-scored headline, link and summary. The other articles may carry a later update or another angle, so `brief.md` lists all of them under the story, newest first, with their date, link and summary, and says which one is newest when it is not the headline. The writer decides what to use, after checking that the newest article is about the same thing. The figure check in `check` accepts a figure found in any of the story's articles, since the writer sees them all.
 
 Clustering only helps when two feeds can report the same story. Feeds that each cover a different topic rarely merge anything.
 

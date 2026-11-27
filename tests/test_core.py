@@ -34,9 +34,8 @@ def test_show_defaults_are_filled():
     show = make_show()
     assert show["show"]["language"] == "en"
     assert show["edition"]["window"] == "since_last"
-    # Unset, so that collection_window derives them from the window.
+    # Unset, so that collection_window derives it from the window.
     assert show["edition"]["half_life_hours"] is None
-    assert show["edition"]["fresh_hours"] is None
     assert show["audio"]["provider"] == "edge"
     assert show["audio"]["line_pause_ms"] == 420
 
@@ -352,6 +351,22 @@ def test_brief_contains_language_format_and_stories():
     assert "Context." in brief
 
 
+def test_clustered_coverage_is_in_the_brief_and_the_figure_check():
+    show = make_show()
+    head = {"title": "Court rules on merger", "summary": "The court ruled.", "url": "https://a/1",
+            "source_name": "Alpha", "ts": "2026-11-26T08:00:00+00:00"}
+    update = {"title": "Merger blocked, fine set", "summary": "A fine of 40 million.", "url": "https://b/2",
+              "source_name": "Beta", "ts": "2026-11-27T06:00:00+00:00"}
+    story = {**head, "topic": "news", "sources": ["Alpha", "Beta"], "items": [head, update]}
+    brief = core.render_brief(show, "2026-11-27", [story])
+    assert "Other coverage of this story, newest first" in brief
+    assert "Beta (2026-11-27T06:00:00+00:00): Merger blocked, fine set" in brief
+    assert "The newest article is from Beta" in brief
+    text = script("## 01 · Merger\nANA: The fine is 40 million.\nBO: Big.\n[Sources: 1]\n")
+    report = core.validate_script(text, show, {1: story})
+    assert not any("40" in warning for warning in report["warnings"])
+
+
 # --------------------------------------------------------------------------- #
 # Script parsing and validation
 # --------------------------------------------------------------------------- #
@@ -556,38 +571,37 @@ NOW = datetime(2026, 11, 27, 7, 0, tzinfo=timezone.utc)
 
 
 @pytest.mark.parametrize(
-    "edition, last_hours_ago, override, hours, fresh, half_life, capped",
+    "edition, last_hours_ago, override, hours, anchored, half_life, capped",
     [
-        ({}, 24, None, 36, 48, 18, False),  # daily: same 36 h as before, all of it fresh
-        ({}, 72, None, 84, 48, 42, False),  # every three days
-        ({}, None, None, 36, 48, 18, False),  # first episode
-        ({}, 19 * 24, None, 168, 48, 84, True),  # long gap: capped at a week
-        ({"max_window_hours": 240}, 19 * 24, None, 240, 48, 120, True),
-        ({"window": "fixed"}, 72, None, 36, 0, 18, False),  # the old behaviour
-        ({"half_life_hours": 10, "fresh_hours": 0}, 72, None, 84, 0, 10, False),  # explicit wins
-        ({}, 72, 12, 12, 48, 6, False),  # --hours
+        # Anchored on the last episode: age does not count (no half-life).
+        ({}, 24, None, 36, True, None, False),  # daily: same 36 h as before
+        ({}, 72, None, 84, True, None, False),  # every three days
+        ({}, 19 * 24, None, 168, True, None, True),  # long gap: capped at a week
+        ({"max_window_hours": 240}, 19 * 24, None, 240, True, None, True),
+        ({"half_life_hours": 10}, 72, None, 84, True, None, False),  # ignored when anchored
+        # Not anchored: counted back from now, newer stories favoured.
+        ({}, None, None, 36, False, 18, False),  # first episode
+        ({"window": "fixed"}, 72, None, 36, False, 18, False),  # the old behaviour
+        ({"half_life_hours": 10}, None, None, 36, False, 10, False),  # explicit wins
+        ({}, 72, 12, 12, False, 6, False),  # --hours
     ],
 )
-def test_collection_window(edition, last_hours_ago, override, hours, fresh, half_life, capped):
+def test_collection_window(edition, last_hours_ago, override, hours, anchored, half_life, capped):
     show = make_show(edition=edition)
     last = None if last_hours_ago is None else NOW - timedelta(hours=last_hours_ago)
     window = core.collection_window(show["edition"], NOW, last, override)
-    assert (window["hours"], window["fresh_hours"], window["half_life_hours"], window["capped"]) == (
-        hours, fresh, half_life, capped,
+    assert (window["hours"], window["anchored"], window["half_life_hours"], window["capped"]) == (
+        hours, anchored, half_life, capped,
     )
-    default_floor = 0.0 if edition.get("window") == "fixed" else core.DEFAULT_FRESHNESS_FLOOR
-    assert window["freshness_floor"] == edition.get("freshness_floor", default_floor)
 
 
-def test_freshness_has_a_plateau_then_decays_to_a_floor():
-    assert core.freshness_at(40, 48, 42) == 1.0
-    assert core.freshness_at(84, 48, 42) == pytest.approx(0.5 ** (36 / 42))
-    # With the default floor, the oldest story of a three-day window keeps 0.89, and no
-    # age costs more than one topic keyword (x1.3).
-    assert core.freshness_at(84, 48, 42, 0.75) == pytest.approx(0.75 + 0.25 * 0.5 ** (36 / 42))
-    assert core.freshness_at(10_000, 48, 42, 0.75) == pytest.approx(0.75)
-    with pytest.raises(core.ConfigError, match="freshness_floor"):
-        make_show(edition={"freshness_floor": 1})
+def test_age_only_counts_when_the_window_is_not_anchored():
+    old = {"title": "x", "url": "u", "ts": core.iso(NOW - timedelta(hours=80)), "source_weight": 1.0, "topic": "news"}
+    show = make_show()
+    show["edition"].update(decay=False, half_life_hours=None)
+    assert core.score_item(dict(old), show, NOW)["score"] == pytest.approx(1.0)
+    show["edition"].update(decay=True, half_life_hours=40)
+    assert core.score_item(dict(old), show, NOW)["score"] == pytest.approx(0.25)
 
 
 def test_last_collection_uses_rendered_episodes_only(home):

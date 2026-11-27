@@ -265,12 +265,6 @@ def command_doctor(args: argparse.Namespace) -> int:
         )
     else:
         ok(f"next window: {window['hours']:g} h, {window['reason']}")
-    edition_cfg = show_data.get("edition") if isinstance(show_data.get("edition"), dict) else {}
-    if show["edition"]["window"] == "since_last" and edition_cfg.get("half_life_hours") == 18:
-        warn(
-            "show.yaml: `edition.half_life_hours: 18` is the old template value; remove it so "
-            "the half-life follows the window (half its length)"
-        )
 
     try:
         (home / OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
@@ -359,10 +353,9 @@ def command_collect(args: argparse.Namespace) -> int:
     edition = check_edition(args.date or now.astimezone().strftime("%Y-%m-%d"))
     window = edition_window(home, show, edition, now, args.hours)
     hours = window["hours"]
-    # Scoring reads the effective freshness settings for this window.
-    show["edition"]["fresh_hours"] = window["fresh_hours"]
+    # Scoring reads from the window whether age counts, and how fast.
+    show["edition"]["decay"] = not window["anchored"]
     show["edition"]["half_life_hours"] = window["half_life_hours"]
-    show["edition"]["freshness_floor"] = window["freshness_floor"]
     out_dir = home / DATA_DIR / edition
     # The ids in a script's [Sources: ...] lines are positions in selected.json, so a
     # new selection under a written script would silently point them at other stories.

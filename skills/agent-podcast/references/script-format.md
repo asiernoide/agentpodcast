@@ -47,7 +47,7 @@ Warnings do not stop the render, but read them:
 
 - fewer or more words than the target (below 60% or above 150%);
 - three or more lines in a row by the same host, inside one block (not checked when the show has one host);
-- a figure that does not appear in the summaries of the sources cited by its block;
+- a figure that does not appear in the articles of the stories cited by its block (every article clustered into a story counts);
 - a missing or long subtitle.
 
 `check` also lists the stories in the brief that the script never cites. That is information, not a warning: most episodes leave some out.
