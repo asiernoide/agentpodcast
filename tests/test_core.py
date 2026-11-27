@@ -105,6 +105,29 @@ def test_unknown_keys_are_reported():
     ]
 
 
+@pytest.mark.parametrize(
+    "scoring, match",
+    [
+        ({"vetoes": "gossip"}, r"scoring\.vetoes"),
+        ({"impact_words": "launch"}, r"scoring\.impact_words"),
+        ({"penalties": [{"words": "deal", "factor": 0.2}]}, r"scoring\.penalties\[1\]\.words"),
+        ({"families": [{"name": "f", "words": "console"}]}, r"scoring\.families\[1\]\.words"),
+    ],
+)
+def test_word_lists_reject_a_bare_string(scoring, match):
+    # A string must never be iterated into single characters (`s` matches "it's").
+    with pytest.raises(core.ConfigError, match=match):
+        make_show(scoring=scoring)
+
+
+def test_source_word_lists_reject_a_bare_string():
+    for key in ("exclude", "url_exclude"):
+        with pytest.raises(core.ConfigError, match=rf"sources\[1\]\.{key}"):
+            core.validate_sources(
+                {"sources": [{"id": "x", "url": "https://a", "topic": "news", key: "sponsored"}]}
+            )
+
+
 def test_replacements_must_be_a_mapping():
     with pytest.raises(core.ConfigError, match="replacements"):
         make_show(audio={"provider": "edge", "replacements": ["API"]})

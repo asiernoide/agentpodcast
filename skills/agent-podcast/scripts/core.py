@@ -166,6 +166,24 @@ def _as_float(value: Any, where: str, default: float) -> float:
         raise ConfigError(f"{where}: expected a number, got {value!r}") from exc
 
 
+def _as_words(value: Any, where: str) -> list[str]:
+    """A list of words or phrases. A bare string is an error, not a list of characters."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ConfigError(
+            f'{where}: must be a list, e.g. ["word", "a phrase"], got {type(value).__name__}'
+        )
+    words: list[str] = []
+    for entry in value:
+        if isinstance(entry, (dict, list)):
+            raise ConfigError(f"{where}: each entry must be a word or phrase, got {entry!r}")
+        word = str(entry).strip()
+        if word:
+            words.append(word)
+    return words
+
+
 def unknown_keys(show_data: dict[str, Any], sources_data: dict[str, Any]) -> list[str]:
     """Keys the engine does not read. Usually a typo; `doctor` reports them."""
     found: list[str] = []
@@ -252,26 +270,49 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
     for name, cfg in topics_raw.items():
         if not isinstance(cfg, dict):
             raise ConfigError(f"topics.{name}: must be a mapping")
-        keywords = cfg.get("keywords") or []
-        if not isinstance(keywords, list):
-            raise ConfigError(f"topics.{name}.keywords: must be a list")
         topics[str(name)] = {
             "weight": _as_float(cfg.get("weight"), f"topics.{name}.weight", 0.5),
             "quota": _as_int(cfg.get("quota"), f"topics.{name}.quota", target_stories),
-            "keywords": [str(word).strip() for word in keywords if str(word).strip()],
+            "keywords": _as_words(cfg.get("keywords"), f"topics.{name}.keywords"),
         }
 
     scoring_raw = data.get("scoring") or {}
     if not isinstance(scoring_raw, dict):
         raise ConfigError("show.yaml: `scoring:` must be a mapping")
-    penalties = scoring_raw.get("penalties") or []
-    if not isinstance(penalties, list):
+    penalties_raw = scoring_raw.get("penalties") or []
+    if not isinstance(penalties_raw, list):
         raise ConfigError("scoring.penalties: must be a list")
-    families = scoring_raw.get("families") or []
-    if not isinstance(families, list):
+    penalties = []
+    for index, rule in enumerate(penalties_raw, 1):
+        where = f"scoring.penalties[{index}]"
+        if not isinstance(rule, dict):
+            raise ConfigError(f"{where}: must be a mapping with `words` and `factor`")
+        penalties.append(
+            {
+                "words": _as_words(rule.get("words"), f"{where}.words"),
+                "factor": _as_float(rule.get("factor"), f"{where}.factor", 1.0),
+            }
+        )
+    families_raw = scoring_raw.get("families") or []
+    if not isinstance(families_raw, list):
         raise ConfigError("scoring.families: must be a list")
+    families = []
+    for index, family in enumerate(families_raw, 1):
+        where = f"scoring.families[{index}]"
+        if not isinstance(family, dict):
+            raise ConfigError(f"{where}: must be a mapping with `name`, `words` and `max`")
+        family_max = _as_int(family.get("max"), f"{where}.max", 1)
+        if family_max < 1:
+            raise ConfigError(f"{where}.max: must be at least 1")
+        families.append(
+            {
+                "name": _as_str(_require(family, "name", where), f"{where}.name").strip(),
+                "words": _as_words(family.get("words"), f"{where}.words"),
+                "max": family_max,
+            }
+        )
     scoring = {
-        "impact_words": [str(w) for w in (scoring_raw.get("impact_words") or [])],
+        "impact_words": _as_words(scoring_raw.get("impact_words"), "scoring.impact_words"),
         "impact_step": _as_float(scoring_raw.get("impact_step"), "scoring.impact_step", 0.25),
         "impact_cap": _as_float(scoring_raw.get("impact_cap"), "scoring.impact_cap", 1.8),
         "interest_step": _as_float(scoring_raw.get("interest_step"), "scoring.interest_step", 0.3),
@@ -284,7 +325,7 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
         ),
         "penalties": penalties,
         "families": families,
-        "vetoes": [str(w) for w in (scoring_raw.get("vetoes") or [])],
+        "vetoes": _as_words(scoring_raw.get("vetoes"), "scoring.vetoes"),
         "undated_penalty": _as_float(
             scoring_raw.get("undated_penalty"), "scoring.undated_penalty", DEFAULT_UNDATED_PENALTY
         ),
@@ -387,8 +428,8 @@ def validate_sources(data: dict[str, Any]) -> dict[str, Any]:
                 "topic": _as_str(_require(source, "topic", where), f"{where}.topic").strip(),
                 "weight": _as_float(source.get("weight"), f"{where}.weight", 1.0),
                 "enabled": bool(source.get("enabled", True)),
-                "exclude": [str(w) for w in (source.get("exclude") or [])],
-                "url_exclude": [str(w) for w in (source.get("url_exclude") or [])],
+                "exclude": _as_words(source.get("exclude"), f"{where}.exclude"),
+                "url_exclude": _as_words(source.get("url_exclude"), f"{where}.url_exclude"),
             }
         )
     clean_projects = []

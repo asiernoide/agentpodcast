@@ -76,6 +76,7 @@ A feed whose topic is not declared still works, but its stories get weight `0.5`
 | `families` | empty | `{name, words, max}`: cap how many stories about one subject enter an edition (`max` defaults to 1). |
 
 Every word list (`keywords`, `impact_words`, `penalties`, `vetoes`, `families` and a feed's `exclude`) matches whole words in the title and summary, ignoring case and accents. Phrases work too: `"how to"`.
+Each one must be a YAML list, even with a single entry: `vetoes: [gossip]`, not `vetoes: gossip`. `doctor` rejects a bare string.
 
 ### How stories are scored and selected
 
