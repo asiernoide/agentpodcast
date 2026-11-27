@@ -965,6 +965,30 @@ def split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     return meta, parts[2]
 
 
+SOURCE_REF_RE = re.compile(r"#?(?P<start>\d+)(?:\s*[-‐-―]\s*#?(?P<end>\d+))?|(?P<bad>[^\s,;]+)")
+
+
+def parse_source_ids(body: str) -> tuple[list[int], list[str]]:
+    """Source ids from the inside of a `[Sources: ...]` line, and the parts that are not ids.
+
+    Ids are separated by commas, semicolons or spaces. A range such as `1-4` (hyphen
+    or dash) expands to every id in it. Anything else is returned as unreadable.
+    """
+    ids: list[int] = []
+    bad: list[str] = []
+    for match in SOURCE_REF_RE.finditer(body):
+        if match.group("bad"):
+            bad.append(match.group("bad"))
+            continue
+        start = int(match.group("start"))
+        end = int(match.group("end") or start)
+        if end < start:
+            bad.append(match.group(0))
+            continue
+        ids.extend(range(start, end + 1))
+    return ids, bad
+
+
 def parse_script(text: str, hosts: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     meta, body = split_frontmatter(text)
     labels = [host["name"] for host in hosts]
@@ -1003,7 +1027,10 @@ def parse_script(text: str, hosts: list[dict[str, Any]]) -> tuple[dict[str, Any]
             if body_text in {"-", "–", "—", ""}:
                 current["no_sources"] = True
             else:
-                current["sources"] = [int(number) for number in re.findall(r"\d+", body_text)]
+                ids, bad = parse_source_ids(body_text)
+                # A second `[Sources: ...]` line in the same block adds to the first.
+                current["sources"] += [number for number in ids if number not in current["sources"]]
+                current.setdefault("bad_sources", []).extend(bad)
             continue
         speaker_match = speaker_re.match(line)
         if speaker_match:
@@ -1169,6 +1196,12 @@ def validate_script(
             errors.append(
                 f"block {index} ({label}): missing the `[Sources: ...]` line "
                 "(use `[Sources: -]` if it cites nothing)"
+            )
+        if block.get("bad_sources"):
+            errors.append(
+                f"block {index} ({label}): unreadable source reference(s) "
+                + ", ".join(f"`{part}`" for part in block["bad_sources"])
+                + "; use ids such as `[Sources: 1, 4]` or a range such as `[Sources: 2-4]`"
             )
         if block.get("unknown"):
             errors.append(
