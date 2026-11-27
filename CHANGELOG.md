@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A word list written as a bare string (`vetoes: gossip`) is rejected with the key name. Before, it was split into single characters, and a lone `s` or `a` vetoed or excluded almost every story. Applies to `keywords`, `impact_words`, `vetoes`, the `words` of `penalties` and `families`, and a feed's `exclude` and `url_exclude`. Penalty and family entries are validated too. (#16)
 - Scripts, the YAML config and `brief --extra` files saved with a UTF-8 byte order mark (Windows Notepad and others add one) are read correctly. Before, the BOM hid the script's frontmatter, so `subtitle` and `edition` were silently lost. (#18)
+- `[Sources: 1-4]` cites 1, 2, 3 and 4 (hyphen or dash). Before, it was read as 1 and 4. Anything that is not an id or a range (`[Sources: 1 and 4]`) is now an error, and a second `[Sources: ...]` line in a block adds to the first instead of replacing it. (#23)
 
 ## [0.2.0] - 2026-11-25
 

@@ -327,6 +327,17 @@ def test_unknown_source_id_is_an_error():
     assert any("does not exist" in error for error in report["errors"])
 
 
+def test_source_ranges_expand_and_junk_is_an_error():
+    show = make_show()
+    _, blocks = core.parse_script(
+        "## 01 · A\nANA: a\n[Sources: 1-3, 5]\n[Sources: 2 – 4]\n", show["hosts"]
+    )
+    assert blocks[0]["sources"] == [1, 2, 3, 5, 4]
+    text = script("## 01 · Hello\nANA: Welcome.\nBO: Thanks.\n[Sources: 1 and 4-2]\n")
+    report = core.validate_script(text, show, sources_map())
+    assert any("`and`, `4-2`" in error for error in report["errors"])
+
+
 def test_unknown_speaker_is_an_error():
     show = make_show()
     text = script("## 01 · Hello\nANA: Welcome.\nBO: Thanks.\nCHARLIE: Hello?\n[Sources: 1]\n")

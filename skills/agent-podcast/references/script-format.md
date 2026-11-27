@@ -28,6 +28,7 @@ HOST: ...
 - A block starts with `## ` (two hashes). `###` starts an appendix and is ignored by the parser and the renderer.
 - A line is `<HOST NAME>: text`. The label is the host name in capitals, case-insensitive, one word.
 - Every block ends with `[Sources: 1, 4]`. The numbers are the story ids in `data/<edition>/brief.md`.
+- Ids are separated by commas or spaces, and a range covers every id in it: `[Sources: 2-4]` is 2, 3 and 4. A second `[Sources: ...]` line in the same block adds to the first.
 - A block that cites nothing, such as the opening or the closing, uses `[Sources: -]`.
 - Blank lines are free. Text that does not start with a speaker label is ignored by the renderer; do not rely on it.
 - Do not put markdown emphasis in spoken lines. It is stripped, but it makes the script harder to read.
@@ -38,6 +39,7 @@ Errors stop the render:
 
 - no blocks, a block with no speaker lines, or a missing `[Sources: ...]` line;
 - a source id that does not exist in `selected.json`;
+- anything in `[Sources: ...]` that is not an id or a range (`[Sources: 1 and 4]`);
 - a speaker label that is not one of the configured hosts;
 - a host who never speaks.
 
