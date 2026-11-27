@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting guide
+    url: https://github.com/asiernoide/agentpodcast/blob/main/skills/agent-podcast/references/troubleshooting.md
+    about: Common problems with feeds, TTS providers, ffmpeg and scheduling.
+  - name: Configuration reference
+    url: https://github.com/asiernoide/agentpodcast/blob/main/skills/agent-podcast/references/config.md
+    about: Every key in show.yaml and sources.yaml.

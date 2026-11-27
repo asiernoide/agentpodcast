@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Issue templates for bug reports and feature requests, with links to the troubleshooting guide and the configuration reference.
+
 ### Changed
 
 - The first-run interview uses the agent's structured question tool when it has one (such as `AskUserQuestion` in Claude Code), in a few rounds with suggested options. Without one, it is still a single message, now with a suggested default for each question.

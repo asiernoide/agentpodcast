@@ -1,0 +1,101 @@
+name: Bug report
+description: Something in the engine or the skill does not work as documented.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Before you start, check
+        [troubleshooting.md](https://github.com/asiernoide/agentpodcast/blob/main/skills/agent-podcast/references/troubleshooting.md)
+        and the open issues.
+
+        **Never paste API keys, tokens or private feed URLs.** Replace them with `<redacted>`.
+  - type: dropdown
+    id: step
+    attributes:
+      label: Step
+      description: Where in the episode loop does it happen?
+      options:
+        - init
+        - doctor
+        - collect
+        - brief
+        - check
+        - render
+        - voices / state
+        - The skill (agent instructions, interview, scheduling)
+        - Other / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, including the full error or warning.
+      placeholder: "`render` stopped with ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The exact commands, from the show directory. Smaller is better.
+      placeholder: |
+        1. uv run scripts/agentpodcast.py collect
+        2. uv run scripts/agentpodcast.py brief
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command output
+      description: Paste the output of the failing command. It is formatted as code automatically.
+      render: shell
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant configuration
+      description: The parts of `config/show.yaml` or `config/sources.yaml` involved, or the script block that triggers the problem.
+      render: yaml
+  - type: input
+    id: version
+    attributes:
+      label: Engine version
+      description: Output of `uv run scripts/agentpodcast.py --version`.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: TTS provider
+      options:
+        - edge
+        - openai
+        - elevenlabs
+        - gemini
+        - command
+        - Not relevant
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Python version, ffmpeg version, whether you use `uv` or a venv, and the agent (Hermes, Claude Code, Codex...) if it is involved.
+      placeholder: |
+        OS: Ubuntu 24.04
+        Python: 3.12
+        ffmpeg: 6.1
+        Runner: uv
+        Agent: Hermes
+    validations:
+      required: true
