@@ -34,11 +34,12 @@ from core import (
     TTS_DEFAULTS,
     WORDS_PER_MINUTE,
     ConfigError,
+    collected_at,
     episode_number,
     load_ledger,
     load_source_map,
     parse_script,
-    save_ledger,
+    record_episode,
     script_edition,
     validate_script,
 )
@@ -618,8 +619,8 @@ def render(
     sources_file = write_sources(edition_dir, title, blocks, sources)
     duration = probe_duration(target)
 
-    ledger[edition] = number
-    save_ledger(home, ledger)
+    # The collection time anchors the next episode's window (core.last_collection).
+    record_episode(home, edition, number, collected_at(edition_dir))
     return {
         "title": title,
         "number": number,

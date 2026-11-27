@@ -36,4 +36,4 @@ The same pattern works with `codex exec "..."` or `gemini -p "..."`.
 
 ## Cadence
 
-Daily, weekdays and weekly all work. Today the freshness window is a fixed `edition.window_hours` (36 by default), which fits a daily show; with a longer cadence, raise it so the window covers the time since the previous episode. See [How stories are selected](selection.md) and [issue #27](https://github.com/asiernoide/agentpodcast/issues/27), which proposes deriving it from the last episode automatically.
+Any cadence works without changing the configuration: daily, weekdays, every few days, weekly or on demand. Each episode covers the time since the previous one plus a 12-hour overlap, so changing the schedule needs no other setting, and a missed run is covered by the next one. After a break of more than a week, the episode is capped at the last seven days (`edition.max_window_hours`); a scheduled run goes ahead and reports it. Details: [How stories are selected](selection.md#0-the-window).

@@ -35,6 +35,14 @@ TEXT_ENCODING = "utf-8-sig"
 
 DEFAULT_HALF_LIFE_HOURS = 18.0
 DEFAULT_UNDATED_PENALTY = 0.5
+# The collection window (see `collection_window`).
+WINDOW_MODES = ("since_last", "fixed")
+DEFAULT_WINDOW_HOURS = 36.0  # the first episode's window, and the whole window in `fixed` mode
+DEFAULT_OVERLAP_HOURS = 12.0
+DEFAULT_MAX_WINDOW_HOURS = 168.0
+# Stories younger than this keep full freshness in `since_last` mode, so that within a
+# daily window a story from midnight and one from 7 a.m. compete on relevance alone.
+DEFAULT_FRESH_HOURS = 48.0
 FUTURE_TOLERANCE_HOURS = 2.0
 CLUSTER_THRESHOLD = 0.55
 
@@ -97,7 +105,10 @@ EDITION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z_-]{0,63}$")
 SHOW_KEYS: dict[str, set[str] | None] = {
     "version": None,
     "show": {"title", "language", "timezone", "target_words", "style"},
-    "edition": {"window_hours", "half_life_hours", "target_stories", "max_per_source"},
+    "edition": {
+        "window", "window_hours", "overlap_hours", "max_window_hours", "half_life_hours",
+        "fresh_hours", "target_stories", "max_per_source",
+    },
     "hosts": {"name", "voice", "rate", "pitch", "brief"},
     "topics": None,
     "scoring": {
@@ -246,14 +257,39 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
     edition_raw = data.get("edition") or {}
     if not isinstance(edition_raw, dict):
         raise ConfigError("show.yaml: `edition:` must be a mapping")
-    window_hours = _as_float(edition_raw.get("window_hours"), "edition.window_hours", 36.0)
+    window_mode = _as_str(edition_raw.get("window"), "edition.window", "since_last").strip()
+    if window_mode not in WINDOW_MODES:
+        raise ConfigError("edition.window: use `since_last` or `fixed`")
+    window_hours = _as_float(
+        edition_raw.get("window_hours"), "edition.window_hours", DEFAULT_WINDOW_HOURS
+    )
     if window_hours <= 0:
         raise ConfigError("edition.window_hours: must be greater than 0")
-    half_life_hours = _as_float(
-        edition_raw.get("half_life_hours"), "edition.half_life_hours", DEFAULT_HALF_LIFE_HOURS
+    overlap_hours = _as_float(
+        edition_raw.get("overlap_hours"), "edition.overlap_hours", DEFAULT_OVERLAP_HOURS
     )
-    if half_life_hours <= 0:
+    if overlap_hours < 0:
+        raise ConfigError("edition.overlap_hours: cannot be negative")
+    max_window_hours = _as_float(
+        edition_raw.get("max_window_hours"), "edition.max_window_hours", DEFAULT_MAX_WINDOW_HOURS
+    )
+    if max_window_hours <= 0:
+        raise ConfigError("edition.max_window_hours: must be greater than 0")
+    # Left as None when unset: their defaults depend on the window (`collection_window`).
+    half_life_hours = (
+        None
+        if edition_raw.get("half_life_hours") is None
+        else _as_float(edition_raw.get("half_life_hours"), "edition.half_life_hours", 0.0)
+    )
+    if half_life_hours is not None and half_life_hours <= 0:
         raise ConfigError("edition.half_life_hours: must be greater than 0")
+    fresh_hours = (
+        None
+        if edition_raw.get("fresh_hours") is None
+        else _as_float(edition_raw.get("fresh_hours"), "edition.fresh_hours", 0.0)
+    )
+    if fresh_hours is not None and fresh_hours < 0:
+        raise ConfigError("edition.fresh_hours: cannot be negative")
     target_stories = _as_int(edition_raw.get("target_stories"), "edition.target_stories", 8)
     if target_stories < 1:
         raise ConfigError("edition.target_stories: must be at least 1")
@@ -402,8 +438,12 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
             "style": _as_str(show_raw.get("style"), "show.style", "").strip(),
         },
         "edition": {
+            "window": window_mode,
             "window_hours": window_hours,
+            "overlap_hours": overlap_hours,
+            "max_window_hours": max_window_hours,
             "half_life_hours": half_life_hours,
+            "fresh_hours": fresh_hours,
             "target_stories": target_stories,
             "max_per_source": max_per_source,
         },
@@ -792,6 +832,66 @@ def penalty_factor(text: str, scoring: dict[str, Any]) -> tuple[float, list[str]
     return factor, sorted(set(hits))
 
 
+def freshness_at(age_hours: float, fresh_hours: float, half_life_hours: float) -> float:
+    """1.0 up to `fresh_hours`, then halving every `half_life_hours`."""
+    if age_hours <= fresh_hours:
+        return 1.0
+    return math.pow(0.5, (age_hours - fresh_hours) / half_life_hours)
+
+
+def collection_window(
+    edition: dict[str, Any],
+    now: datetime,
+    last_collected: datetime | None,
+    hours_override: float | None = None,
+) -> dict[str, Any]:
+    """Which stories an edition may use, and how freshness decays inside that window.
+
+    In `since_last` mode the window starts where the last rendered episode's collection
+    did, minus `overlap_hours` for items that reach a feed after their date. Without a
+    previous episode it is `window_hours`; it never exceeds `max_window_hours`. In
+    `fixed` mode it is always `window_hours`. `--hours` overrides both.
+
+    Freshness keeps 1.0 for `fresh_hours` (in `since_last` mode, 48 by default) and
+    then halves every `half_life_hours` (by default half the window). Explicit values
+    in show.yaml win. In `fixed` mode the defaults are the old ones: no plateau and a
+    half-life of 18 hours.
+    """
+    mode = edition.get("window", "since_last")
+    capped = False
+    if hours_override:
+        hours, reason = float(hours_override), f"--hours {hours_override:g}"
+    elif mode == "fixed":
+        hours, reason = float(edition["window_hours"]), "fixed window"
+    elif last_collected is None:
+        hours, reason = float(edition["window_hours"]), "first episode"
+    else:
+        overlap = float(edition.get("overlap_hours", DEFAULT_OVERLAP_HOURS))
+        since = max(0.0, (now - last_collected).total_seconds() / 3600.0)
+        hours = since + overlap
+        reason = f"since the last episode, collected {iso(last_collected)}, plus {overlap:g} h overlap"
+        limit = float(edition.get("max_window_hours", DEFAULT_MAX_WINDOW_HOURS))
+        if hours > limit:
+            hours, capped = limit, True
+            reason = f"capped at {limit:g} h: the last episode was collected {since / 24:.1f} days ago"
+    relative = mode != "fixed"
+    fresh = edition.get("fresh_hours")
+    if fresh is None:
+        fresh = DEFAULT_FRESH_HOURS if relative else 0.0
+    half_life = edition.get("half_life_hours")
+    if half_life is None:
+        half_life = max(hours / 2, 1.0) if relative else DEFAULT_HALF_LIFE_HOURS
+    return {
+        "start": iso(now - timedelta(hours=hours)),
+        "end": iso(now),
+        "hours": round(hours, 2),
+        "reason": reason,
+        "capped": capped,
+        "fresh_hours": float(fresh),
+        "half_life_hours": round(float(half_life), 2),
+    }
+
+
 def score_item(item: dict[str, Any], show: dict[str, Any], now: datetime) -> dict[str, Any]:
     topic_cfg = show["topics"].get(item["topic"], {})
     topic_weight = float(topic_cfg.get("weight", 0.5))
@@ -805,8 +905,11 @@ def score_item(item: dict[str, Any], show: dict[str, Any], now: datetime) -> dic
         freshness = DEFAULT_UNDATED_PENALTY
     else:
         age_hours = max(0.0, (now - published).total_seconds() / 3600.0)
-        half_life = float(show["edition"].get("half_life_hours", DEFAULT_HALF_LIFE_HOURS))
-        freshness = math.pow(0.5, age_hours / half_life)
+        freshness = freshness_at(
+            age_hours,
+            show["edition"].get("fresh_hours") or 0.0,
+            show["edition"].get("half_life_hours") or DEFAULT_HALF_LIFE_HOURS,
+        )
 
     text = f"{item['title']} {item.get('summary', '')}"
     interests = matched_keywords(text, topic_cfg)
@@ -967,6 +1070,7 @@ def render_brief(
     edition: str,
     selected: list[dict[str, Any]],
     extra: str = "",
+    window: dict[str, Any] | None = None,
 ) -> str:
     host_names = " / ".join(host["name"] for host in show["hosts"])
     minutes = show["show"]["target_words"] / WORDS_PER_MINUTE
@@ -982,6 +1086,13 @@ def render_brief(
         "drop any story that does not deserve a place, and say less rather than fill.",
         "",
     ]
+    if window:
+        since = window.get("since")
+        period = f"Stories published from {window['start']} to {window['end']} ({window['hours']:g} h"
+        period += f", since episode #{since['number']})." if since else f": {window['reason']})."
+        if window.get("capped"):
+            period += " The window was capped, so older news since the last episode is not here."
+        lines += ["## Period covered", "", period, ""]
     if show["show"].get("style"):
         lines += ["## Editorial brief", "", show["show"]["style"], ""]
     lines += ["## Script format", ""]
@@ -1386,7 +1497,12 @@ def validate_script(
 # --------------------------------------------------------------------------- #
 # State
 # --------------------------------------------------------------------------- #
-def load_ledger(home: Path) -> dict[str, int]:
+# state/editions.json maps each rendered edition to a record:
+#   {"number": 12, "collected_at": "<ISO>", "rendered_at": "<ISO>"}
+# Shows rendered with version 0.2 stored only the number (`"2026-11-25": 12`); those
+# entries are still read, and `last_collection` takes their collection time from the
+# edition's selected.json.
+def load_episodes(home: Path) -> dict[str, dict[str, Any]]:
     path = home / STATE_DIR / "editions.json"
     if not path.exists():
         return {}
@@ -1394,15 +1510,75 @@ def load_ledger(home: Path) -> dict[str, int]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError:
         return {}
-    return {str(key): int(value) for key, value in data.items()}
+    episodes: dict[str, dict[str, Any]] = {}
+    for key, value in data.items():
+        record = dict(value) if isinstance(value, dict) else {"number": value}
+        record["number"] = int(record["number"])
+        episodes[str(key)] = record
+    return episodes
 
 
-def save_ledger(home: Path, ledger: dict[str, int]) -> None:
+def _write_episodes(home: Path, episodes: dict[str, dict[str, Any]]) -> None:
     path = home / STATE_DIR / "editions.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(dict(sorted(ledger.items())), indent=2) + "\n", encoding="utf-8")
+    temp.write_text(json.dumps(dict(sorted(episodes.items())), indent=2) + "\n", encoding="utf-8")
     temp.replace(path)
+
+
+def load_ledger(home: Path) -> dict[str, int]:
+    """Edition → episode number."""
+    return {edition: record["number"] for edition, record in load_episodes(home).items()}
+
+
+def save_ledger(home: Path, ledger: dict[str, int]) -> None:
+    """Set episode numbers, keeping the rest of each record."""
+    episodes = load_episodes(home)
+    for edition, number in ledger.items():
+        episodes.setdefault(edition, {})["number"] = int(number)
+    _write_episodes(home, episodes)
+
+
+def record_episode(home: Path, edition: str, number: int, collected_at: str | None) -> None:
+    """Called by `render`: the number, when its stories were collected and when it was rendered."""
+    episodes = load_episodes(home)
+    episodes[edition] = {
+        "number": int(number),
+        "collected_at": collected_at,
+        "rendered_at": iso(datetime.now(timezone.utc)),
+    }
+    _write_episodes(home, episodes)
+
+
+def collected_at(edition_dir: Path) -> str | None:
+    """`generated_at` from an edition's selected.json, if it has one."""
+    try:
+        payload = json.loads((edition_dir / "selected.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return payload.get("generated_at") if isinstance(payload, dict) else None
+
+
+def last_collection(home: Path, exclude: str | None = None) -> tuple[str, int, datetime] | None:
+    """(edition, number, collection time) of the most recently collected rendered episode.
+
+    Only rendered episodes count, so a test `collect` does not move the next window.
+    `exclude` leaves out the edition being collected again.
+    """
+    best: tuple[str, int, datetime] | None = None
+    for edition, record in load_episodes(home).items():
+        if edition == exclude:
+            continue
+        stamp = record.get("collected_at") or collected_at(home / DATA_DIR / edition)
+        if not stamp:
+            continue
+        try:
+            when = datetime.fromisoformat(str(stamp)).astimezone(timezone.utc)
+        except ValueError:
+            continue
+        if best is None or when > best[2]:
+            best = (edition, record["number"], when)
+    return best
 
 
 def episode_number(edition: str, ledger: dict[str, int]) -> int:

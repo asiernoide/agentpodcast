@@ -33,7 +33,10 @@ def item(title: str, source="s1", hours_ago=2.0, summary="", topic="news", weigh
 def test_show_defaults_are_filled():
     show = make_show()
     assert show["show"]["language"] == "en"
-    assert show["edition"]["half_life_hours"] == core.DEFAULT_HALF_LIFE_HOURS
+    assert show["edition"]["window"] == "since_last"
+    # Unset, so that collection_window derives them from the window.
+    assert show["edition"]["half_life_hours"] is None
+    assert show["edition"]["fresh_hours"] is None
     assert show["audio"]["provider"] == "edge"
     assert show["audio"]["line_pause_ms"] == 420
 
@@ -549,6 +552,52 @@ def test_episode_number_is_stable(tmp_path):
     assert core.load_ledger(tmp_path) == {"2026-11-24": 1, "2026-11-25": 2}
 
 
+NOW = datetime(2026, 11, 27, 7, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    "edition, last_hours_ago, override, hours, fresh, half_life, capped",
+    [
+        ({}, 24, None, 36, 48, 18, False),  # daily: same 36 h as before, all of it fresh
+        ({}, 72, None, 84, 48, 42, False),  # every three days
+        ({}, None, None, 36, 48, 18, False),  # first episode
+        ({}, 19 * 24, None, 168, 48, 84, True),  # long gap: capped at a week
+        ({"max_window_hours": 240}, 19 * 24, None, 240, 48, 120, True),
+        ({"window": "fixed"}, 72, None, 36, 0, 18, False),  # the old behaviour
+        ({"half_life_hours": 10, "fresh_hours": 0}, 72, None, 84, 0, 10, False),  # explicit wins
+        ({}, 72, 12, 12, 48, 6, False),  # --hours
+    ],
+)
+def test_collection_window(edition, last_hours_ago, override, hours, fresh, half_life, capped):
+    show = make_show(edition=edition)
+    last = None if last_hours_ago is None else NOW - timedelta(hours=last_hours_ago)
+    window = core.collection_window(show["edition"], NOW, last, override)
+    assert (window["hours"], window["fresh_hours"], window["half_life_hours"], window["capped"]) == (
+        hours, fresh, half_life, capped,
+    )
+
+
+def test_freshness_has_a_plateau_then_halves():
+    assert core.freshness_at(40, 48, 42) == 1.0
+    assert core.freshness_at(84, 48, 42) == pytest.approx(0.5 ** (36 / 42))
+
+
+def test_last_collection_uses_rendered_episodes_only(home):
+    data = home / "data"
+    # An episode from the old ledger format: its time comes from selected.json.
+    (data / "2026-11-24").mkdir()
+    (data / "2026-11-24" / "selected.json").write_text(
+        json.dumps({"generated_at": "2026-11-24T07:00:00+00:00", "selected": []}), encoding="utf-8"
+    )
+    (home / "state" / "editions.json").write_text(json.dumps({"2026-11-24": 1}), encoding="utf-8")
+    # data/2026-11-25 was collected but never rendered: it must not move the anchor.
+    assert core.last_collection(home) == ("2026-11-24", 1, datetime(2026, 11, 24, 7, tzinfo=timezone.utc))
+    core.record_episode(home, "2026-11-25", 2, "2026-11-25T07:00:00+00:00")
+    assert core.last_collection(home)[0] == "2026-11-25"
+    assert core.last_collection(home, exclude="2026-11-25")[0] == "2026-11-24"
+    assert core.load_ledger(home) == {"2026-11-24": 1, "2026-11-25": 2}
+
+
 # --------------------------------------------------------------------------- #
 # init and render
 # --------------------------------------------------------------------------- #
@@ -606,6 +655,23 @@ def test_files_saved_with_a_bom_are_read(home, capsys):
     )
     assert agentpodcast.main(["check", str(path), "--home", str(home)]) == 0
     assert "Subtitle: With a BOM" in capsys.readouterr().out
+
+
+def test_collect_covers_the_time_since_the_last_episode(home, capsys, monkeypatch):
+    # The last episode was collected three days ago; a story from 60 h ago is in range.
+    last = datetime.now(timezone.utc) - timedelta(hours=72)
+    core.record_episode(home, "2026-11-20", 1, core.iso(last))
+    feed = rss([("Story from day one", "https://e.com/old", 60, "x")])  # outside the old 36 h window
+    monkeypatch.setattr(agentpodcast, "fetch", lambda url: feed)
+    assert agentpodcast.main(["collect", "--home", str(home), "--date", "2026-11-23"]) == 0
+    payload = json.loads((home / "data" / "2026-11-23" / "selected.json").read_text(encoding="utf-8"))
+    assert payload["window"]["since"]["number"] == 1
+    assert payload["window"]["hours"] == pytest.approx(84, abs=0.1)
+    assert "Story from day one" in [story["title"] for story in payload["selected"]]
+    assert "since episode #1" in capsys.readouterr().out
+    brief = agentpodcast.main(["brief", "--home", str(home), "--edition", "2026-11-23"])
+    assert brief == 0
+    assert "since episode #1" in (home / "data" / "2026-11-23" / "brief.md").read_text(encoding="utf-8")
 
 
 def test_collect_does_not_replace_the_selection_under_a_script(home, capsys, monkeypatch):
