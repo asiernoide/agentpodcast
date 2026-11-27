@@ -2,6 +2,12 @@
 
 # Agent Podcast
 
+[![CI](https://github.com/asiernoide/agentpodcast/actions/workflows/ci.yml/badge.svg)](https://github.com/asiernoide/agentpodcast/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.13-3776AB?logo=python&logoColor=white)](.github/workflows/ci.yml)
+[![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey)](.github/workflows/ci.yml)
+[![Agent Skill](https://img.shields.io/badge/Agent%20Skill-SKILL.md-8A2BE2)](skills/agent-podcast/SKILL.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 **Feeds in, episode out.** A local-first newsroom for your AI agent. A small deterministic engine collects the feeds you choose, selects the stories, writes a dossier and validates the script. Your agent writes the episode and delivers it; a text-to-speech engine reads it. No server, no account, and the default voice engine (Edge TTS) needs no key.
 
 It is packaged as an [Agent Skill](skills/agent-podcast/SKILL.md): a `SKILL.md` plus plain Python scripts, so it works with Hermes, Claude Code, Codex, Cursor, Gemini CLI or any agent that can read instructions and run commands.
