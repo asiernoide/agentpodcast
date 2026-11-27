@@ -477,12 +477,25 @@ def test_numeric_parsing_handles_locales():
     assert core._parse_numeric("1,234.5", None) == pytest.approx(1234.5)
     assert core._parse_numeric("1 234,5", None) == pytest.approx(1234.5)
     assert core._parse_numeric("12,345", None) == pytest.approx(12345)
+    assert core._parse_numeric("1,500,000", None) == pytest.approx(1_500_000)
+    assert core._parse_numeric("1.500.000", None) == pytest.approx(1_500_000)
     assert core._parse_numeric("3.8", " million") == pytest.approx(3_800_000)
 
 
 def test_figure_supported_understands_magnitudes():
     assert core.figure_supported("3.8", " million", "The company has 3,800,000 users.")
     assert core.figure_supported("1.2", " billion", "Revenue reached 1.2 billion dollars.")
+    # Conversions work in both directions.
+    assert core.figure_supported("1,500,000", None, "It raised 1.5 million.")
+    assert core.figure_supported("10", " percent", "Sales grew 10%.")
+
+
+def test_figure_supported_compares_units():
+    assert not core.figure_supported("10", "%", "A 10 billion deal.")
+    assert not core.figure_supported("5000", None, "It hired 5 people.")
+    assert not core.figure_supported("5", " million", "It hired 5 people.")
+    # A plain number may carry its unit in words the check does not parse.
+    assert core.figure_supported("10", None, "Sales grew 10%.")
 
 
 def test_extract_figures_skips_bare_years():

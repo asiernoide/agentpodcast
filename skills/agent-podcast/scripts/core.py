@@ -84,7 +84,7 @@ WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 FIGURE_RE = re.compile(
     r"(?<![\w.])"
     r"(?P<num>\d{1,3}(?:[.,\s']\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
-    r"(?P<unit>\s?%|\s?(?:million|billion|thousand)\b|(?:bn|m|k)\b)?",
+    r"(?P<unit>\s?%|\s?(?:percent|per\s?cent|million|billion|thousand)\b|(?:bn|m|k)\b)?",
     re.I,
 )
 SPEAKER_TOKEN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}$")
@@ -1100,12 +1100,18 @@ def load_source_map(edition_dir: Path) -> dict[int, dict[str, Any]]:
     return {index: story for index, story in enumerate(selected, 1)}
 
 
+def _unit_key(unit: str | None) -> str:
+    """`%`, a scale word (`thousand`, `million`, `billion`, `k`, `m`, `bn`) or `""`."""
+    key = SPACE_RE.sub("", unit or "").casefold()  # "per cent" -> "percent"
+    return "%" if key in {"%", "percent"} else key
+
+
 def _parse_numeric(token: str, unit: str | None) -> float | None:
     raw = token.replace("\u00a0", " ").replace("\u202f", " ").strip()
     raw = raw.replace("'", " ").replace(" ", "")
     multiplier = 1.0
-    unit_key = (unit or "").strip().casefold()
-    if unit_key in {"%", "percent"}:
+    unit_key = _unit_key(unit)
+    if unit_key == "%":
         multiplier = 1.0
     elif unit_key in {"thousand", "k"}:
         multiplier = 1_000.0
@@ -1120,18 +1126,17 @@ def _parse_numeric(token: str, unit: str | None) -> float | None:
             decimal = "." if raw.rfind(".") > raw.rfind(",") else ","
             thousands = "," if decimal == "." else "."
             value = float(raw.replace(thousands, "").replace(decimal, "."))
-        elif has_comma:
-            parts = raw.split(",")
-            if len(parts) == 2 and len(parts[1]) == 3 and parts[0]:
+        elif has_comma or has_dot:
+            # One kind of separator: several of them, or one followed by exactly three
+            # digits, group thousands (1,500,000 / 1.500.000 / 12,345); otherwise it
+            # is the decimal mark (1,5 / 1.5).
+            separator = "," if has_comma else "."
+            parts = raw.split(separator)
+            groups = len(parts) > 2 or (len(parts) == 2 and len(parts[1]) == 3)
+            if groups and parts[0] and all(len(part) == 3 for part in parts[1:]):
                 value = float("".join(parts))
             else:
-                value = float(raw.replace(",", "."))
-        elif has_dot:
-            parts = raw.split(".")
-            if len(parts) == 2 and len(parts[1]) == 3 and parts[0]:
-                value = float("".join(parts))
-            else:
-                value = float(raw)
+                value = float(raw.replace(separator, "."))
         else:
             value = float(raw)
     except ValueError:
@@ -1153,39 +1158,57 @@ def extract_figures(text: str) -> list[tuple[str, str | None]]:
     return figures
 
 
-def _candidate_strings(value: float, token: str) -> set[str]:
-    candidates = {
-        f"{value:g}",
-        f"{value:.1f}",
-        f"{value:.2f}",
-        f"{value:,.0f}",
-        f"{value:,.0f}".replace(",", "."),
-        f"{value:,.0f}".replace(",", " "),
-        f"{value:,.0f}".replace(",", ""),
-    }
-    raw = token.strip()
-    candidates.add(raw)
-    candidates.add(raw.replace(" ", "").replace("'", ""))
-    candidates.add(raw.replace(",", "."))
-    candidates.add(raw.replace(".", ","))
-    candidates.add(re.sub(r"[.,\s']", "", raw))
-    if value >= 1000:
-        candidates.add(f"{value / 1000:g}")
-    return {candidate.casefold() for candidate in candidates if candidate}
+def _figure(token: str, unit: str | None) -> tuple[str, float, float] | None:
+    """(kind, value, number as written) for one figure.
+
+    kind is `percent`, `scaled` (thousand/million/billion, k/m/bn) or `plain`.
+    For `3.8 million` the value is 3,800,000 and the number as written is 3.8.
+    """
+    written = _parse_numeric(token, None)
+    if written is None:
+        return None
+    key = _unit_key(unit)
+    if key == "%":
+        return "percent", written, written
+    if key:
+        value = _parse_numeric(token, unit)
+        return ("scaled", value, written) if value is not None else None
+    return "plain", written, written
+
+
+def _same(left: float, right: float) -> bool:
+    return math.isclose(left, right, rel_tol=1e-9, abs_tol=1e-9)
 
 
 def figure_supported(token: str, unit: str | None, corpus: str) -> bool:
-    """True when the value appears in the corpus as a whole number, not inside another.
+    """True when a figure in the corpus states the same quantity.
 
-    `10` is found in "grew 10%" but not in "2010" or "10.5".
+    Every number in the corpus is parsed the same way as the script's, so values are
+    compared, not strings: `1,500,000` and `1.5 million` are the same figure, and `10`
+    is not found in "2010" or "10.5".
+
+    - A percentage needs a percentage: `10%` is not supported by "10 billion".
+    - A scaled figure needs the same value: `3.8 million` matches "3,800,000" or "3.8m".
+    - A plain number matches the same value, or a number written the same way with a
+      unit, because the script may say the unit in words the check does not know
+      ("10 por ciento", "5 millones").
     """
-    value = _parse_numeric(token, unit)
-    if value is None:
+    claim = _figure(token, unit)
+    if claim is None:
         return False
-    folded = SPACE_RE.sub(" ", fold(corpus))
-    for candidate in _candidate_strings(value, token):
-        pattern = rf"(?<!\d)(?<!\d[.,]){re.escape(candidate)}(?!\d)(?![.,]\d)"
-        if re.search(pattern, folded):
+    kind, value, written = claim
+    for match in FIGURE_RE.finditer(corpus):
+        found = _figure(match.group("num"), match.group("unit"))
+        if found is None:
+            continue
+        found_kind, found_value, found_written = found
+        if kind == "percent":
+            if found_kind == "percent" and _same(found_value, value):
+                return True
+        elif kind == "scaled":
+            if found_kind != "percent" and _same(found_value, value):
+                return True
+        elif (found_kind != "percent" and _same(found_value, value)) or _same(found_written, value):
             return True
     return False
 

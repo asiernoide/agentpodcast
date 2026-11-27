@@ -56,7 +56,13 @@ Warnings do not stop the render, but read them:
 
 ## Numbers
 
-The validator compares values, not strings: `1.234,5`, `1,234.5` and `1 234,5` are the same number. It understands `%`, `thousand`, `million` and `billion`, and `k`, `m` and `bn` when they are written against the number (`25m`, `3bn`; `25 m` is not 25 million). A number only counts as found when it stands on its own in the cited text: `10` is not found in `2010` or in `10.5`. Years from 1900 to 2100 and single digits without a unit are not checked.
+The validator compares values, not strings: `1.234,5`, `1,234.5` and `1 234,5` are the same number, and so are `1,500,000` and `1.5 million`. It understands `%`, `percent`, `thousand`, `million` and `billion`, and `k`, `m` and `bn` when they are written against the number (`25m`, `3bn`; `25 m` is not 25 million). A number only counts as found when it stands on its own in the cited text: `10` is not found in `2010` or in `10.5`. Years from 1900 to 2100 and single digits without a unit are not checked.
+
+Units are compared too:
+
+- A percentage needs a percentage in the cited text: `10%` is not supported by "a 10 billion deal".
+- A figure with a scale needs the same value: `3.8 million` is supported by "3,800,000" or "3.8m", not by "3.8 points" or "3,800".
+- A plain number is supported by the same value, or by the same number with a unit. The unit words above are English, so a script that says "10 por ciento" or "5 millones" is checked as `10` and `5`, and is found in "10%" or "5 million".
 
 A warning means the figure is not in the cited text; open the link and either verify it or remove it. The check is a safety net, not proof: a figure can appear in a summary and still be used wrongly.
 
