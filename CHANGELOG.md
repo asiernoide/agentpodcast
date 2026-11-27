@@ -9,9 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Issue templates for bug reports and feature requests, with links to the troubleshooting guide and the configuration reference. They set the GitHub issue type (`Bug` or `Feature`) as well as the label.
+- A `docs/` folder with guides for people: architecture, how stories are selected, install (including Windows and running without `uv`), scheduling, voices, a worked example and contributing.
 
 ### Changed
 
+- The README is shorter: a simplified diagram of the episode loop, install and quickstart, and links to `docs/` for the details. The detailed architecture diagram and the scheduled-run sequence moved to `docs/architecture.md`.
 - The first-run interview uses the agent's structured question tool when it has one (such as `AskUserQuestion` in Claude Code), in a few rounds with suggested options. Without one, it is still a single message, now with a suggested default for each question.
 
 ## [0.2.0] - 2026-11-25

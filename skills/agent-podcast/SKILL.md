@@ -113,7 +113,7 @@ The full format is in `references/script-format.md`.
 A scheduled run starts you without the user, with a one-line prompt such as the blueprint's. Follow the episode loop; do not ask questions, because nobody is there to answer them. If something blocks the run, stop and report it.
 
 - **Hermes.** The skill carries a blueprint for a daily 07:00 run. When the user accepts it, adjust the cron expression to their timezone and preferred time. `deliver` decides where the run summary goes; you always send the episode yourself.
-- **Other agents.** Use the system scheduler (cron, launchd, systemd timers, Task Scheduler) to start the agent's non-interactive mode in the show directory, for example `claude -p "<prompt>"`, `codex exec "<prompt>"` or `gemini -p "<prompt>"`. The job needs `PATH` to include `uv`, `ffmpeg` and the agent, any TTS key in its environment, and permission to run commands, edit files in the show and open web pages. The README has a complete crontab line.
+- **Other agents.** Use the system scheduler (cron, launchd, systemd timers, Task Scheduler) to start the agent's non-interactive mode in the show directory, for example `claude -p "<prompt>"`, `codex exec "<prompt>"` or `gemini -p "<prompt>"`. The job needs `PATH` to include `uv`, `ffmpeg` and the agent, any TTS key in its environment, and permission to run commands, edit files in the show and open web pages. The repository's `docs/scheduling.md` has a complete crontab line.
 
 Write the schedule in the user's timezone, or convert it if the scheduler runs in UTC.
 

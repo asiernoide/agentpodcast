@@ -1,0 +1,52 @@
+# Contributing
+
+Bug reports and feature requests are welcome through the [issue templates](https://github.com/asiernoide/agentpodcast/issues/new/choose). Never paste API keys, tokens or private feed URLs.
+
+## Repository layout
+
+```
+skills/agent-podcast/       the skill: everything that ships to the agent
+  SKILL.md                  instructions the agent follows
+  scripts/agentpodcast.py   command line (init, doctor, collect, brief, check, render, voices, state)
+  scripts/core.py           config, feeds, scoring, clustering, selection, brief, script checks
+  scripts/audio.py          TTS providers, ffmpeg assembly, tags
+  references/               documentation the agent reads while working
+  templates/                show.yaml and sources.yaml copied by init
+docs/                       documentation for people
+tests/                      pytest suite
+```
+
+## Principles
+
+Changes are easiest to accept when they keep these:
+
+- **The engine never calls a model.** Selection and validation stay deterministic: the same config, feeds and clock give the same result. Judgement and prose belong to the agent.
+- **Local first.** No server, no account. The only network calls are the feeds, the TTS provider and whatever the agent opens.
+- **No secrets in files.** Keys are read from the environment; the engine has no credentials of its own.
+- **Few dependencies.** `feedparser`, `PyYAML` and `edge-tts`, declared inline in `agentpodcast.py` so `uv run` works without a project file.
+- **English machinery.** Code, markers, messages and docs are in English; the show itself can be in any language.
+
+## Running the tests
+
+With `uv`:
+
+```bash
+uv run --with pytest --with feedparser --with pyyaml pytest -q
+```
+
+Or in a virtual environment with `feedparser`, `pyyaml` and `pytest` installed:
+
+```bash
+pytest -q
+```
+
+Tests use fixtures and never touch the network. The audio tests need `ffmpeg` on `PATH`.
+
+CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) compiles the scripts and runs the suite on the oldest and newest supported Python versions.
+
+## Documentation
+
+- What the agent needs to operate (config keys, the script format, troubleshooting) goes in `skills/agent-podcast/references/`, because it ships with the skill.
+- Explanations, rationale and guides for people go in `docs/`, linking to `references/` instead of copying its tables.
+- The README stays short: what the project is, how it works at a glance, and links here.
+- A change in behaviour updates the docs in the same pull request, and gets a line in [`CHANGELOG.md`](../CHANGELOG.md) under `Unreleased`.
