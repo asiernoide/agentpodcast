@@ -30,7 +30,7 @@ Schema version. Keep it at `1`.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `window_hours` | number | `36` | A story older than this is not eligible. |
-| `half_life_hours` | number | `18` | Hours until a story's freshness score halves. |
+| `half_life_hours` | number | `18` | Hours until a story's freshness score halves. Must be greater than 0. |
 | `target_stories` | integer | `8` | Maximum stories in the dossier. |
 | `max_per_source` | integer | `2` | Maximum stories from one feed. |
 
@@ -174,7 +174,7 @@ sources:
     url_exclude: ["/deals/"]
 ```
 
-`id`, `url` and `topic` are required; `id` must be unique and `topic` should be declared in `show.yaml`. `name` defaults to the id. `exclude` drops an item when one of its words appears in the title or summary (whole words, like the scoring lists). `url_exclude` drops it when the URL contains the fragment.
+`id`, `url` and `topic` are required; `id` must be unique and `topic` should be declared in `show.yaml`. `name` defaults to the id. `exclude` drops an item when one of its words appears in the title or summary (whole words, like the scoring lists). `url_exclude` drops it when the URL contains the fragment. `enabled` takes `true` or `false` (quoted `"false"`, `yes` and `no` also work; anything else is an error).
 
 ### `projects`
 
