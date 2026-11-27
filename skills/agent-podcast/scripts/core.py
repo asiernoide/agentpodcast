@@ -28,6 +28,11 @@ OUTPUT_DIR = "output"
 STATE_DIR = "state"
 CACHE_DIR = "cache"
 
+# Encoding for files a person or the agent edits (config, scripts, extra context).
+# "utf-8-sig" also reads plain UTF-8 and drops the byte order mark some editors add,
+# which would otherwise hide a YAML frontmatter or a first key.
+TEXT_ENCODING = "utf-8-sig"
+
 DEFAULT_HALF_LIFE_HOURS = 18.0
 DEFAULT_UNDATED_PENALTY = 0.5
 CLUSTER_THRESHOLD = 0.55
@@ -123,7 +128,7 @@ def load_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
         raise ConfigError(f"missing file: {path}")
     try:
-        with path.open(encoding="utf-8") as fh:
+        with path.open(encoding=TEXT_ENCODING) as fh:
             data = yaml.safe_load(fh) or {}
     except yaml.YAMLError as exc:
         raise ConfigError(f"{path}: invalid YAML: {exc}") from exc

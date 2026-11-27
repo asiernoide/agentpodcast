@@ -30,6 +30,7 @@ from core import (
     CACHE_DIR,
     DATA_DIR,
     OUTPUT_DIR,
+    TEXT_ENCODING,
     TTS_DEFAULTS,
     ConfigError,
     episode_number,
@@ -484,7 +485,7 @@ def render(
     out_path: Path | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    text = script_path.read_text(encoding="utf-8")
+    text = script_path.read_text(encoding=TEXT_ENCODING)
     meta, blocks = parse_script(text, show["hosts"])
     edition = script_edition(meta, script_path, home / DATA_DIR)
     if not edition:
