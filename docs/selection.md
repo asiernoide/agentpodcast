@@ -15,7 +15,8 @@ flowchart LR
 
 An item is dropped before scoring when:
 
-- it is older than `edition.window_hours` (36 by default), counted back from the moment `collect` runs. Items without a date are kept and scored with `scoring.undated_penalty` instead of freshness, and so are items dated more than two hours in the future (a wrong clock or an event listing), whose date is not trusted;
+- it is older than `edition.window_hours` (36 by default), counted back from the moment `collect` runs;
+- it has no reliable date. The engine uses the entry's own date (published, updated or created, in RFC 822 or ISO 8601), unless it is more than two hours in the future, which points to a wrong clock or an event listing. Failing that, it uses a full date in the URL (`/2026/11/27/` or `/2026-11-27/`), taken as midday UTC. An entry with neither is dropped, so an old story without a date cannot reappear in every edition. Mainstream feeds almost always date their entries: Atom requires it, and in a sample of 27 news and tech feeds every entry had a date;
 - its title or summary contains one of the feed's `exclude` words, or its URL contains one of its `url_exclude` fragments;
 - it contains one of the `scoring.vetoes` words;
 - another item already has the same URL (tracking parameters such as `utm_*` are removed first).

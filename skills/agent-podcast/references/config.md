@@ -72,8 +72,9 @@ A feed whose topic is not declared still works, but its stories get weight `0.5`
 | `corroboration_step` / `corroboration_cap` | `0.15` / `1.45` | Boost when several feeds carry the same story. |
 | `penalties` | empty | List of `{words: [...], factor: 0.2}`. Factors multiply. |
 | `vetoes` | empty | Words that drop a story entirely. |
-| `undated_penalty` | `0.5` | Used instead of freshness for items with no date, or dated more than two hours in the future. |
 | `families` | empty | `{name, words, max}`: cap how many stories about one subject enter an edition (`max` defaults to 1). |
+
+Entries without a reliable date are dropped (see `docs/selection.md` in the repository); the old `undated_penalty` key has no effect and `doctor` says it can be removed.
 
 Every word list (`keywords`, `impact_words`, `penalties`, `vetoes`, `families` and a feed's `exclude`) matches whole words in the title and summary, ignoring case and accents. Phrases work too: `"how to"`.
 Each one must be a YAML list, even with a single entry: `vetoes: [gossip]`, not `vetoes: gossip`. `doctor` rejects a bare string.
