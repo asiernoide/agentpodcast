@@ -11,7 +11,7 @@ import pytest
 import agentpodcast
 import audio
 import core
-from helpers import make_show, needs_ffmpeg, rss, script, sources_map
+from helpers import make_show, needs_ffmpeg, rss, script, sources_map, write_home
 
 
 def item(title: str, source="s1", hours_ago=2.0, summary="", topic="news", weight=1.0):
@@ -126,6 +126,27 @@ def test_source_word_lists_reject_a_bare_string():
             core.validate_sources(
                 {"sources": [{"id": "x", "url": "https://a", "topic": "news", key: "sponsored"}]}
             )
+
+
+def test_edition_and_flag_values_are_validated():
+    with pytest.raises(core.ConfigError, match="half_life_hours"):
+        make_show(edition={"half_life_hours": 0})
+    source = {"id": "x", "url": "https://a", "topic": "news"}
+    assert core.validate_sources({"sources": [{**source, "enabled": "false"}]})["sources"][0]["enabled"] is False
+    with pytest.raises(core.ConfigError, match=r"sources\[1\]\.enabled"):
+        core.validate_sources({"sources": [{**source, "enabled": "maybe"}]})
+
+
+def test_latest_edition_is_the_last_collected_not_the_last_name(home):
+    special = home / "data" / "special"
+    special.mkdir()
+    (special / "selected.json").write_text(
+        json.dumps({"generated_at": "2026-11-01T07:00:00+00:00", "selected": []}), encoding="utf-8"
+    )
+    today = home / "data" / "2026-11-25" / "selected.json"
+    payload = json.loads(today.read_text(encoding="utf-8"))
+    today.write_text(json.dumps({**payload, "generated_at": "2026-11-25T07:00:00+00:00"}), encoding="utf-8")
+    assert agentpodcast.latest_edition(home) == "2026-11-25"
 
 
 def test_replacements_must_be_a_mapping():
@@ -548,7 +569,9 @@ def test_bad_frontmatter_is_a_clean_error(home, capsys):
 
 
 @needs_ffmpeg()
-def test_render_builds_an_mp3(home):
+def test_render_builds_an_mp3(tmp_path):
+    # A quote in the path must survive the ffmpeg concat list.
+    home = write_home(tmp_path / "O'Brien")
     show = core.load_show(home)
     script_path = home / "data" / "2026-11-25" / "script.md"
     script_path.write_text(

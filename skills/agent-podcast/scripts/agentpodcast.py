@@ -414,12 +414,26 @@ def command_collect(args: argparse.Namespace) -> int:
 # brief
 # --------------------------------------------------------------------------- #
 def latest_edition(home: Path) -> str:
-    folders = sorted(
-        path.parent.name for path in (home / DATA_DIR).glob("*/selected.json")
-    )
-    if not folders:
+    """The edition collected most recently, whatever its label.
+
+    Sorting folder names would put a custom label such as `special` after every
+    date, so the edition's own `generated_at` decides, with the file's modification
+    time for files written without one.
+    """
+
+    def collected_at(path: Path) -> datetime:
+        try:
+            stamp = json.loads(path.read_text(encoding="utf-8")).get("generated_at")
+            if stamp:
+                return datetime.fromisoformat(stamp).astimezone(timezone.utc)
+        except (OSError, ValueError, AttributeError):
+            pass
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+
+    found = list((home / DATA_DIR).glob("*/selected.json"))
+    if not found:
         raise ConfigError("no editions in data/. Run `collect` first.")
-    return folders[-1]
+    return max(found, key=lambda path: (collected_at(path), path.parent.name)).parent.name
 
 
 def command_brief(args: argparse.Namespace) -> int:
