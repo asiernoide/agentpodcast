@@ -27,7 +27,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install ffmpeg (Windows)
         if: runner.os == 'Windows'
-        run: choco install ffmpeg -y --no-progress
+        # The Chocolatey feed sometimes times out, and choco can then exit 0 without
+        # installing anything, so retry until ffmpeg is actually on PATH.
+        run: |
+          for attempt in 1 2 3; do
+            choco install ffmpeg -y --no-progress || true
+            command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && exit 0
+            echo "ffmpeg not installed (attempt $attempt); retrying in 30 s"
+            sleep 30
+          done
+          echo "::error::could not install ffmpeg with Chocolatey"
+          exit 1
       - name: Check ffmpeg
         run: ffmpeg -version | head -1 && ffprobe -version | head -1
       - name: Install test dependencies
