@@ -13,7 +13,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -35,6 +35,7 @@ TEXT_ENCODING = "utf-8-sig"
 
 DEFAULT_HALF_LIFE_HOURS = 18.0
 DEFAULT_UNDATED_PENALTY = 0.5
+FUTURE_TOLERANCE_HOURS = 2.0
 CLUSTER_THRESHOLD = 0.55
 
 TTS_PROVIDERS = ("edge", "openai", "elevenlabs", "gemini", "command")
@@ -594,6 +595,18 @@ def parse_date(entry: Any) -> datetime | None:
     return None
 
 
+def plausible_date(published: datetime | None, now: datetime) -> datetime | None:
+    """The date, or None when it lies in the future beyond a small tolerance.
+
+    A future date (a wrong clock, an event listing, a scheduled post) would otherwise
+    keep full freshness until it passes, possibly for weeks. Such an item is kept and
+    treated as undated. The tolerance absorbs ordinary clock skew between servers.
+    """
+    if published is not None and published > now + timedelta(hours=FUTURE_TOLERANCE_HOURS):
+        return None
+    return published
+
+
 def iso(value: datetime | None) -> str | None:
     return value.astimezone(timezone.utc).isoformat(timespec="seconds") if value else None
 
@@ -656,7 +669,7 @@ def parse_feed(
         summary = entry_summary(entry)
         if any(matches(f"{title} {summary}", word) for word in excludes):
             continue
-        published = parse_date(entry)
+        published = plausible_date(parse_date(entry), now)
         if published is not None:
             age_hours = (now - published).total_seconds() / 3600.0
             if age_hours > window_hours:
@@ -696,7 +709,7 @@ def parse_github_releases(
         title = clean_html(str(entry.get("title", "")), limit=200)
         if not title or (stable_only and unstable.search(title)):
             continue
-        published = parse_date(entry)
+        published = plausible_date(parse_date(entry), now)
         if published is None:
             continue
         if (now - published).total_seconds() / 3600.0 > max_age:

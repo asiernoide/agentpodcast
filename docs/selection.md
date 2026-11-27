@@ -15,7 +15,7 @@ flowchart LR
 
 An item is dropped before scoring when:
 
-- it is older than `edition.window_hours` (36 by default), counted back from the moment `collect` runs. Items without a date are kept and scored with `scoring.undated_penalty` instead of freshness;
+- it is older than `edition.window_hours` (36 by default), counted back from the moment `collect` runs. Items without a date are kept and scored with `scoring.undated_penalty` instead of freshness, and so are items dated more than two hours in the future (a wrong clock or an event listing), whose date is not trusted;
 - its title or summary contains one of the feed's `exclude` words, or its URL contains one of its `url_exclude` fragments;
 - it contains one of the `scoring.vetoes` words;
 - another item already has the same URL (tracking parameters such as `utm_*` are removed first).
