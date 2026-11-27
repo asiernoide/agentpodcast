@@ -176,6 +176,7 @@ def test_parse_feed_applies_window_and_excludes():
             ("Old news", "https://example.com/b", 100, "Stale"),
             ("Sponsored thing", "https://example.com/c", 2, "sponsored content"),
             ("Deal of the day", "https://example.com/deals/x", 2, "A deal"),
+            ("Event next week", "https://example.com/e", -168, "Misdated"),
         ]
     )
     source = {
@@ -188,7 +189,9 @@ def test_parse_feed_applies_window_and_excludes():
         "url_exclude": ["/deals/"],
     }
     items = core.parse_feed(raw, source, datetime.now(timezone.utc), 36)
-    assert [entry["title"] for entry in items] == ["AI model released"]
+    assert [entry["title"] for entry in items] == ["AI model released", "Event next week"]
+    # A date far in the future is not trusted: the item is kept as undated.
+    assert items[1]["ts"] is None
 
 
 def test_exclude_matches_whole_words():
