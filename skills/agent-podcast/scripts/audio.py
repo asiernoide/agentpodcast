@@ -32,6 +32,7 @@ from core import (
     OUTPUT_DIR,
     TEXT_ENCODING,
     TTS_DEFAULTS,
+    WORDS_PER_MINUTE,
     ConfigError,
     episode_number,
     load_ledger,
@@ -533,7 +534,7 @@ def render(
                 print(f"\n== {segment['title']}")
             else:
                 print(f"  {segment['speaker']:<10} {segment['text'][:90]}")
-        print(f"\n{len([s for s in segments if s['kind'] == 'line'])} lines, {words} words, ~{words / 150:.1f} min")
+        print(f"\n{len([s for s in segments if s['kind'] == 'line'])} lines, {words} words, ~{words / WORDS_PER_MINUTE:.1f} min")
         return {"dry_run": True, "words": words, "segments": len(segments)}
 
     ledger = load_ledger(home)
