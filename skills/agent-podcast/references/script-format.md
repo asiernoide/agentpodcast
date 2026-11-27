@@ -68,4 +68,4 @@ A warning means the figure is not in the cited text; open the link and either ve
 
 ## Length
 
-150 words per minute is the planning estimate. A 1500-word script is about ten minutes. Pauses and voice rate change the real duration; `render` reports the actual one.
+150 words per minute is the planning estimate. A 1500-word script is about ten minutes. Chinese and Japanese are written without spaces, so their characters are counted instead: two characters count as one word, which is about 300 characters a minute. Korean is spaced and counted by words. Punctuation and dashes are not words. Pauses and voice rate change the real duration; `render` reports the actual one.

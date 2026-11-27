@@ -87,6 +87,13 @@ def test_tokens_handle_scripts_without_spaces():
     assert {"人工", "智能", "模型", "发布"} <= result
 
 
+def test_word_count_handles_chinese_and_japanese():
+    assert core.count_words("Wait — really?") == 2
+    assert core.count_words("今日は人工知能のニュースです。") == 7  # 14 characters, punctuation excluded
+    assert core.count_words("OpenAI发布了新模型") == 1 + 3  # one Latin word, 6 characters
+    assert core.count_words("오늘의 뉴스입니다") == 2  # Korean is spaced like other languages
+
+
 def test_sources_require_topic():
     with pytest.raises(core.ConfigError, match="topic"):
         core.validate_sources({"sources": [{"id": "x", "url": "https://a"}]})

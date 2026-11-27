@@ -523,6 +523,26 @@ def tokens(text: str) -> set[str]:
     return result
 
 
+# Planning rate for spoken scripts, and how Chinese and Japanese count towards it.
+# Those languages are written without spaces, so their characters are counted instead:
+# speech runs at roughly 300 characters a minute, two characters per 150-wpm "word".
+WORDS_PER_MINUTE = 150
+CJK_CHARS_PER_WORD = 2
+CJK_CHAR_RE = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿]")
+
+
+def count_words(text: str) -> int:
+    """Spoken words in a line: space-separated words plus Chinese/Japanese characters / 2.
+
+    Korean uses spaces between words, so it is counted like any other language.
+    Tokens with no letters or digits (a dash, CJK punctuation) are not words.
+    """
+    cjk = len(CJK_CHAR_RE.findall(text))
+    rest = CJK_CHAR_RE.sub(" ", text)
+    spaced = sum(1 for token in rest.split() if WORD_RE.search(token))
+    return spaced + math.ceil(cjk / CJK_CHARS_PER_WORD)
+
+
 def matches(text: str, phrase: str) -> bool:
     """Whole-word match, case- and accent-insensitive. Substring for CJK."""
     haystack = strip_accents(fold(text))
@@ -894,13 +914,14 @@ def render_brief(
     extra: str = "",
 ) -> str:
     host_names = " / ".join(host["name"] for host in show["hosts"])
-    minutes = show["show"]["target_words"] / 150
+    minutes = show["show"]["target_words"] / WORDS_PER_MINUTE
     unit = "minute" if round(minutes) == 1 else "minutes"
     lines = [
         f"# {show['show']['title']} · {edition}",
         "",
         f"Write the script in **{show['show']['language']}**. Target: about "
-        f"{show['show']['target_words']} words (roughly {minutes:.0f} {unit} at 150 words per minute).",
+        f"{show['show']['target_words']} words (roughly {minutes:.0f} {unit} at {WORDS_PER_MINUTE} words per minute; "
+        f"in Chinese or Japanese, {CJK_CHARS_PER_WORD} characters count as one word).",
         "",
         "This is raw material, not a finished script. The editorial judgement is yours: "
         "drop any story that does not deserve a place, and say less rather than fill.",
@@ -1251,7 +1272,7 @@ def validate_script(
         last_speaker: str | None = None
         run_length = 0
         for line in block["lines"]:
-            words += len(line["text"].split())
+            words += count_words(line["text"])
             speakers_seen.add(line["speaker"])
             run_length = run_length + 1 if line["speaker"] == last_speaker else 1
             last_speaker = line["speaker"]
@@ -1299,7 +1320,7 @@ def validate_script(
         "errors": errors,
         "warnings": warnings,
         "words": words,
-        "minutes": round(words / 150, 1),
+        "minutes": round(words / WORDS_PER_MINUTE, 1),
         "used": sorted(used),
         "unused": sorted(set(sources) - used),
         "speakers": sorted(speakers_seen),

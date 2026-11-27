@@ -22,7 +22,7 @@ Schema version. Keep it at `1`.
 | `title` | string | required | Album and title in the ID3 tags, and the heading of the dossier. |
 | `language` | string | `en` | Language of everything the agent writes. A BCP-47 tag or a plain name. |
 | `timezone` | string | `UTC` | A note for the agent when it sets the schedule. The engine names editions after the date on the machine's own clock. |
-| `target_words` | integer | `1500` | Target length of the script. About 150 words per minute. |
+| `target_words` | integer | `1500` | Target length of the script. About 150 words per minute; in Chinese and Japanese two characters count as one word. |
 | `style` | string | empty | Free-form editorial brief. The best place to define tone, pacing and what to avoid. |
 
 ### `edition`
