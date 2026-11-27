@@ -102,8 +102,8 @@ Work from the show directory, with the show's copy of the engine (`uv run script
 
 1. **Collect.** `collect` fetches the feeds, scores, clusters and selects. It writes `data/<edition>/selected.json` and `candidates.json`. The edition is today's date on this machine's clock. The window covers the time since the last rendered episode plus 12 hours, so it follows the cadence by itself. If the last episode is more than a week old, `doctor` warns that the window will be capped at a week: when the user is here, ask first whether to produce a capped episode, use another window (`collect --hours N`) or skip; in a scheduled run, go ahead and mention it in the delivery.
 2. **Brief.** `brief` writes `data/<edition>/brief.md`: the stories, their summaries, links and the script format.
-3. **Write.** Read `brief.md`. Open the original links for the stories that matter and verify the facts you intend to use. Write `data/<edition>/script.md` in the show language.
-4. **Check.** `check data/<edition>/script.md`. Fix every error. Read the warnings: a figure that is not in the cited summaries must be verified or removed.
+3. **Write.** Read `brief.md`. Open the original links for the stories that matter and verify the facts you intend to use. When a story lists other coverage, the newest article may carry the latest state of the story; use it if it is about the same thing. Write `data/<edition>/script.md` in the show language.
+4. **Check.** `check data/<edition>/script.md`. Fix every error. Read the warnings: a figure that is not in the cited stories' articles must be verified or removed.
 5. **Render.** `render data/<edition>/script.md`. It synthesises, masters and tags `output/<edition>.mp3`, and writes `data/<edition>/sources.md`. Lines already synthesised for this edition are reused, so a second render after a fix is cheap.
 6. **Deliver.** Send the mp3 with your own messaging tool, then the sources list as a separate message. If there is no gateway, leave both files where they are and tell the user the exact paths.
 

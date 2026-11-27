@@ -33,13 +33,11 @@ Schema version. Keep it at `1`.
 | `window_hours` | number | `36` | The first episode's window, and every window in `fixed` mode. |
 | `overlap_hours` | number | `12` | Extra hours before the last episode's collection, for items that reach a feed after their date. |
 | `max_window_hours` | number | `168` | Longest window for one episode, after a long break. The next episode starts from this one as usual. |
-| `fresh_hours` | number | `48` (`0` in `fixed` mode) | Stories younger than this keep full freshness. |
-| `half_life_hours` | number | half the window (`18` in `fixed` mode) | Past `fresh_hours`, hours until the distance to `freshness_floor` halves. Must be greater than 0. |
-| `freshness_floor` | number | `0.75` (`0` in `fixed` mode) | Lowest freshness a story in the window can reach, from 0 to just under 1. At 0.75, age weighs at most about as much as one topic keyword. |
-
-With the defaults, a daily show gets the same 36-hour window as before (24 h since the last episode plus 12 h of overlap), with every story at full freshness, so they compete on relevance alone. A show every three days gets an 84-hour window, where the oldest story keeps 0.89 of its score. `collect`, `brief` and `doctor` say which window they use and why; `collect --hours` overrides it. How it works: `docs/selection.md` in the repository.
+| `half_life_hours` | number | half the window | Only for windows not anchored on a previous episode (the first episode, `collect --hours`, `fixed` mode): hours until a story's freshness halves. Must be greater than 0. |
 | `target_stories` | integer | `8` | Maximum stories in the dossier. |
 | `max_per_source` | integer | `2` | Maximum stories from one feed. |
+
+With the defaults, a daily show gets the same 36-hour window as before (24 h since the last episode plus 12 h of overlap) and a show every three days an 84-hour one. Inside a window anchored on the last episode, age does not affect the score: stories compete on relevance alone. `collect`, `brief` and `doctor` say which window they use and why; `collect --hours` overrides it. How it works: `docs/selection.md` in the repository.
 
 ### `hosts`
 
@@ -81,15 +79,15 @@ A feed whose topic is not declared still works, but its stories get weight `0.5`
 | `vetoes` | empty | Words that drop a story entirely. |
 | `families` | empty | `{name, words, max}`: cap how many stories about one subject enter an edition (`max` defaults to 1). |
 
-Entries without a reliable date are dropped (see `docs/selection.md` in the repository); the old `undated_penalty` key has no effect and `doctor` says it can be removed.
+Entries without a reliable date are dropped (see `docs/selection.md` in the repository).
 
 Every word list (`keywords`, `impact_words`, `penalties`, `vetoes`, `families` and a feed's `exclude`) matches whole words in the title and summary, ignoring case and accents. Phrases work too: `"how to"`.
 Each one must be a YAML list, even with a single entry: `vetoes: [gossip]`, not `vetoes: gossip`. `doctor` rejects a bare string.
 
 ### How stories are scored and selected
 
-1. **Score each item:** `source weight × topic weight × freshness × keyword boost × impact boost × penalties`. Freshness is 1.0 up to `fresh_hours`, then `floor + (1 - floor) × 0.5 ^ ((age - fresh_hours) / half_life_hours)`.
-2. **Cluster.** Items from different feeds with similar titles become one story, and the story's score gets the corroboration boost.
+1. **Score each item:** `source weight × topic weight × freshness × keyword boost × impact boost × penalties`. Freshness is 1.0 in a window anchored on the last episode, and `0.5 ^ (age / half_life_hours)` otherwise.
+2. **Cluster.** Items from different feeds with similar titles become one story, and the story's score gets the corroboration boost. The brief lists every article of a story, newest first.
 3. **Select, best first.** A story is skipped if taking it would exceed `max_per_source`, its topic's `quota` or its family's `max`. Selection stops at `target_stories`.
 
 The same config, feeds, clock and episode history always give the same selection. `collect --show-all` prints what was dropped. The code is in `scripts/core.py`.

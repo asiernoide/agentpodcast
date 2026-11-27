@@ -16,15 +16,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **The collection window follows the cadence.** By default (`edition.window: since_last`) an episode covers the time since the last rendered episode was collected, plus `overlap_hours` (12). A daily show keeps its 36-hour window; a show every three days now sees all 84 hours instead of losing the first two days, and a missed run is covered by the next one. The first episode uses `window_hours`; after a long break one episode is capped at `max_window_hours` (168), and `doctor` warns so the agent can ask first. `edition.window: fixed` and `collect --hours` keep the old behaviour. (#27)
-- **Freshness has a plateau and follows the window.** Stories younger than `fresh_hours` (48) keep full freshness, so within a daily window they compete on relevance alone; past it, freshness halves every `half_life_hours`, which now defaults to half the window. Explicit values in `show.yaml` still win; `doctor` suggests removing `half_life_hours: 18`, the old template value. (#27)
-- **Age weighs less than relevance.** Freshness never drops below `edition.freshness_floor` (0.75), so age costs a story at most about as much as one topic keyword: the oldest story of a three-day window keeps 0.89, of a weekly one 0.84 (before: 0.55 and 0.37). In `fixed` mode there is no floor unless set.
+- **Inside a window anchored on the last episode, age does not affect the score.** The window already holds only the news since then, so the most important stories of the period win, whatever their day or hour. Windows counted back from now (the first episode, `collect --hours`, `fixed` mode) still favour newer stories, with `half_life_hours` now defaulting to half the window (18 h for 36 h). (#27)
+- `brief.md` lists every article clustered into a story, newest first, with its date, link and summary, and points out the newest one when it is not the headline. The figure check accepts figures from any of them. Before, the brief only named the other sources, and could skip one of them.
 - `collect` prints the window and why, `selected.json` and `candidates.json` record it, and `brief.md` tells the writer which period the stories cover. `state/editions.json` records when each episode's stories were collected and when it was rendered; older files with only episode numbers keep working. (#27)
 - The README is shorter: a simplified diagram of the episode loop, install and quickstart, and links to `docs/` for the details. The detailed architecture diagram and the scheduled-run sequence moved to `docs/architecture.md`.
 - The first-run interview uses the agent's structured question tool when it has one (such as `AskUserQuestion` in Claude Code), in a few rounds with suggested options. Without one, it is still a single message, now with a suggested default for each question.
 
 ### Removed
 
-- `scoring.undated_penalty`: entries without a reliable date are no longer scored. `doctor` points out the key if a show still has it. (#19)
+- `scoring.undated_penalty`: entries without a reliable date are no longer scored. (#19)
 
 ### Fixed
 

@@ -40,13 +40,6 @@ WINDOW_MODES = ("since_last", "fixed")
 DEFAULT_WINDOW_HOURS = 36.0  # the first episode's window, and the whole window in `fixed` mode
 DEFAULT_OVERLAP_HOURS = 12.0
 DEFAULT_MAX_WINDOW_HOURS = 168.0
-# Stories younger than this keep full freshness in `since_last` mode, so that within a
-# daily window a story from midnight and one from 7 a.m. compete on relevance alone.
-DEFAULT_FRESH_HOURS = 48.0
-# Past the plateau, freshness never drops below this in `since_last` mode. At 0.75 the
-# whole effect of age (1 / 0.75 = 1.33) is about one topic keyword (x1.3): inside the
-# window, relevance decides and age only breaks ties.
-DEFAULT_FRESHNESS_FLOOR = 0.75
 FUTURE_TOLERANCE_HOURS = 2.0
 CLUSTER_THRESHOLD = 0.55
 
@@ -111,24 +104,24 @@ SHOW_KEYS: dict[str, set[str] | None] = {
     "show": {"title", "language", "timezone", "target_words", "style"},
     "edition": {
         "window", "window_hours", "overlap_hours", "max_window_hours", "half_life_hours",
-        "fresh_hours", "freshness_floor", "target_stories", "max_per_source",
+        "target_stories", "max_per_source",
     },
     "hosts": {"name", "voice", "rate", "pitch", "brief"},
     "topics": None,
     "scoring": {
         "impact_words", "impact_step", "impact_cap", "interest_step", "interest_cap",
         "corroboration_step", "corroboration_cap", "penalties", "vetoes",
-        "undated_penalty", "families",
+        "families",
     },
     "audio": {
         "provider", "model", "api_key_env", "base_url", "voice_settings", "command",
         "line_pause_ms", "block_pause_ms", "loudness", "replacements",
     },
 }
-# Keys that used to mean something. doctor explains them instead of calling them typos.
-RETIRED_KEYS = {
-    "scoring.undated_penalty": "entries without a reliable date are now dropped, so it has no effect",
-}
+# Keys a published version accepted and a later one no longer uses, as
+# "section.key": "why". doctor explains them instead of calling them typos.
+# Nothing has been published yet, so it is empty.
+RETIRED_KEYS: dict[str, str] = {}
 SOURCE_KEYS = {"id", "name", "url", "topic", "weight", "enabled", "exclude", "url_exclude"}
 PROJECT_KEYS = {"id", "name", "repo", "topic", "weight", "enabled", "stable_only", "max_age_days"}
 
@@ -279,7 +272,7 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
     )
     if max_window_hours <= 0:
         raise ConfigError("edition.max_window_hours: must be greater than 0")
-    # Left as None when unset: their defaults depend on the window (`collection_window`).
+    # Left as None when unset: the default is half the window (`collection_window`).
     half_life_hours = (
         None
         if edition_raw.get("half_life_hours") is None
@@ -287,20 +280,6 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
     )
     if half_life_hours is not None and half_life_hours <= 0:
         raise ConfigError("edition.half_life_hours: must be greater than 0")
-    fresh_hours = (
-        None
-        if edition_raw.get("fresh_hours") is None
-        else _as_float(edition_raw.get("fresh_hours"), "edition.fresh_hours", 0.0)
-    )
-    if fresh_hours is not None and fresh_hours < 0:
-        raise ConfigError("edition.fresh_hours: cannot be negative")
-    freshness_floor = (
-        None
-        if edition_raw.get("freshness_floor") is None
-        else _as_float(edition_raw.get("freshness_floor"), "edition.freshness_floor", 0.0)
-    )
-    if freshness_floor is not None and not 0 <= freshness_floor < 1:
-        raise ConfigError("edition.freshness_floor: must be at least 0 and less than 1")
     target_stories = _as_int(edition_raw.get("target_stories"), "edition.target_stories", 8)
     if target_stories < 1:
         raise ConfigError("edition.target_stories: must be at least 1")
@@ -454,8 +433,6 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
             "overlap_hours": overlap_hours,
             "max_window_hours": max_window_hours,
             "half_life_hours": half_life_hours,
-            "fresh_hours": fresh_hours,
-            "freshness_floor": freshness_floor,
             "target_stories": target_stories,
             "max_per_source": max_per_source,
         },
@@ -844,14 +821,9 @@ def penalty_factor(text: str, scoring: dict[str, Any]) -> tuple[float, list[str]
     return factor, sorted(set(hits))
 
 
-def freshness_at(
-    age_hours: float, fresh_hours: float, half_life_hours: float, floor: float = 0.0
-) -> float:
-    """1.0 up to `fresh_hours`, then decaying towards `floor`, halving the gap every `half_life_hours`."""
-    if age_hours <= fresh_hours:
-        return 1.0
-    decay = math.pow(0.5, (age_hours - fresh_hours) / half_life_hours)
-    return floor + (1.0 - floor) * decay
+def freshness_at(age_hours: float, half_life_hours: float) -> float:
+    """1.0 for a story published now, halving every `half_life_hours`."""
+    return math.pow(0.5, age_hours / half_life_hours)
 
 
 def collection_window(
@@ -860,21 +832,21 @@ def collection_window(
     last_collected: datetime | None,
     hours_override: float | None = None,
 ) -> dict[str, Any]:
-    """Which stories an edition may use, and how freshness decays inside that window.
+    """Which stories an edition may use, and whether their age still counts.
 
     In `since_last` mode the window starts where the last rendered episode's collection
-    did, minus `overlap_hours` for items that reach a feed after their date. Without a
-    previous episode it is `window_hours`; it never exceeds `max_window_hours`. In
-    `fixed` mode it is always `window_hours`. `--hours` overrides both.
+    did, minus `overlap_hours` for items that reach a feed after their date, and never
+    exceeds `max_window_hours`. Such a window is *anchored*: it already covers exactly
+    the period since the last episode, so every story in it has the same freshness and
+    relevance alone decides.
 
-    Freshness keeps 1.0 for `fresh_hours` (in `since_last` mode, 48 by default) and
-    then decays towards `freshness_floor` (0.75), halving the gap every
-    `half_life_hours` (by default half the window). Explicit values in show.yaml win.
-    In `fixed` mode the defaults are the old ones: no plateau, no floor and a
-    half-life of 18 hours.
+    A window that is not anchored (the first episode, `--hours`, or `fixed` mode) is an
+    arbitrary span counted back from now, so newer stories are favoured: freshness halves
+    every `half_life_hours`, by default half the window (18 h for 36 h).
     """
     mode = edition.get("window", "since_last")
     capped = False
+    anchored = False
     if hours_override:
         hours, reason = float(hours_override), f"--hours {hours_override:g}"
     elif mode == "fixed":
@@ -882,6 +854,7 @@ def collection_window(
     elif last_collected is None:
         hours, reason = float(edition["window_hours"]), "first episode"
     else:
+        anchored = True
         overlap = float(edition.get("overlap_hours", DEFAULT_OVERLAP_HOURS))
         since = max(0.0, (now - last_collected).total_seconds() / 3600.0)
         hours = since + overlap
@@ -890,25 +863,17 @@ def collection_window(
         if hours > limit:
             hours, capped = limit, True
             reason = f"capped at {limit:g} h: the last episode was collected {since / 24:.1f} days ago"
-    relative = mode != "fixed"
-    fresh = edition.get("fresh_hours")
-    if fresh is None:
-        fresh = DEFAULT_FRESH_HOURS if relative else 0.0
-    half_life = edition.get("half_life_hours")
-    if half_life is None:
-        half_life = max(hours / 2, 1.0) if relative else DEFAULT_HALF_LIFE_HOURS
-    floor = edition.get("freshness_floor")
-    if floor is None:
-        floor = DEFAULT_FRESHNESS_FLOOR if relative else 0.0
+    half_life = None
+    if not anchored:
+        half_life = edition.get("half_life_hours") or max(hours / 2, 1.0)
     return {
         "start": iso(now - timedelta(hours=hours)),
         "end": iso(now),
         "hours": round(hours, 2),
         "reason": reason,
         "capped": capped,
-        "fresh_hours": float(fresh),
-        "half_life_hours": round(float(half_life), 2),
-        "freshness_floor": float(floor),
+        "anchored": anchored,
+        "half_life_hours": None if half_life is None else round(float(half_life), 2),
     }
 
 
@@ -925,12 +890,14 @@ def score_item(item: dict[str, Any], show: dict[str, Any], now: datetime) -> dic
         freshness = DEFAULT_UNDATED_PENALTY
     else:
         age_hours = max(0.0, (now - published).total_seconds() / 3600.0)
-        freshness = freshness_at(
-            age_hours,
-            show["edition"].get("fresh_hours") or 0.0,
-            show["edition"].get("half_life_hours") or DEFAULT_HALF_LIFE_HOURS,
-            show["edition"].get("freshness_floor") or 0.0,
-        )
+        # `collect` sets `decay` from the window: an anchored window does not favour
+        # newer stories (see `collection_window`).
+        if show["edition"].get("decay", True):
+            freshness = freshness_at(
+                age_hours, show["edition"].get("half_life_hours") or DEFAULT_HALF_LIFE_HOURS
+            )
+        else:
+            freshness = 1.0
 
     text = f"{item['title']} {item.get('summary', '')}"
     interests = matched_keywords(text, topic_cfg)
@@ -1086,6 +1053,16 @@ def _fmt_age(hours: float | None) -> str:
     return f"{hours / 24:.1f} days old"
 
 
+def other_coverage(story: dict[str, Any]) -> list[dict[str, Any]]:
+    """The other articles clustered into a story, newest first.
+
+    The story keeps its best-scored headline; the others may carry a later update or
+    another angle, so the writer sees them all and decides.
+    """
+    others = [item for item in story.get("items") or [] if item.get("url") != story.get("url")]
+    return sorted(others, key=lambda item: item.get("ts") or "", reverse=True)
+
+
 def render_brief(
     show: dict[str, Any],
     edition: str,
@@ -1158,11 +1135,28 @@ def render_brief(
             f"- Source: {story['source_name']} ({story.get('ts') or 'undated'})",
             f"- Link: {story['url']}",
         ]
-        if len(story.get("sources", [])) > 1:
-            lines.append(f"- Also covered by: {', '.join(story['sources'][1:])}")
         if story.get("interests_matched"):
             lines.append(f"- Keywords: {', '.join(story['interests_matched'])}")
         lines += ["", story.get("summary") or "(no summary in the feed; open the link if it matters)", ""]
+        others = other_coverage(story)
+        if others:
+            newest = max(story.get("items") or [story], key=lambda entry: entry.get("ts") or "")
+            lines.append("Other coverage of this story, newest first:")
+            lines.append("")
+            for article in others:
+                lines.append(
+                    f"- {article['source_name']} ({article.get('ts') or 'undated'}): "
+                    f"{article['title']} · {article['url']}"
+                )
+                if article.get("summary"):
+                    lines.append(f"  {article['summary']}")
+            if newest.get("url") != story.get("url"):
+                lines += [
+                    "",
+                    f"The newest article is from {newest['source_name']}: check it for the latest "
+                    "state of the story, but confirm it is about the same thing before using it.",
+                ]
+            lines.append("")
     if extra.strip():
         lines += ["## Additional context", "", extra.strip(), ""]
     return "\n".join(lines).rstrip() + "\n"
@@ -1473,11 +1467,13 @@ def validate_script(
                 errors.append(f"block {index} ({label}): source [{source_id}] does not exist")
             else:
                 used.add(source_id)
+        # Every article clustered into a cited story counts: the brief shows them all.
         corpus = " ".join(
-            f"{sources[source_id].get('title', '')} {sources[source_id].get('summary', '')} "
-            + " ".join(str(extra) for extra in sources[source_id].get("sources", []))
-            for source_id in block["sources"]
-            if source_id in sources
+            f"{story.get('title', '')} {story.get('summary', '')} "
+            + " ".join(str(extra) for extra in story.get("sources", []))
+            + " "
+            + " ".join(f"{item.get('title', '')} {item.get('summary', '')}" for item in other_coverage(story))
+            for story in (sources[source_id] for source_id in block["sources"] if source_id in sources)
         )
         body = " ".join(line["text"] for line in block["lines"])
         for token, unit in extract_figures(body):
