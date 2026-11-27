@@ -362,6 +362,7 @@ def command_collect(args: argparse.Namespace) -> int:
     # Scoring reads the effective freshness settings for this window.
     show["edition"]["fresh_hours"] = window["fresh_hours"]
     show["edition"]["half_life_hours"] = window["half_life_hours"]
+    show["edition"]["freshness_floor"] = window["freshness_floor"]
     out_dir = home / DATA_DIR / edition
     # The ids in a script's [Sources: ...] lines are positions in selected.json, so a
     # new selection under a written script would silently point them at other stories.

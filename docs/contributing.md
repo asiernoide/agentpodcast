@@ -33,7 +33,7 @@ tests/                      pytest suite
 
 Changes are easiest to accept when they keep these:
 
-- **The engine never calls a model.** Selection and validation stay deterministic: the same config, feeds and clock give the same result. Judgement and prose belong to the agent.
+- **The engine never calls a model.** Selection and validation stay deterministic: the same config, feeds, clock and episode history give the same result. Judgement and prose belong to the agent.
 - **Local first.** No server, no account. The only network calls are the feeds, the TTS provider and whatever the agent opens.
 - **No secrets in files.** Keys are read from the environment; the engine has no credentials of its own.
 - **Few dependencies.** `feedparser`, `PyYAML` and `edge-tts`, declared inline in `agentpodcast.py` so `uv run` works without a project file.
