@@ -54,7 +54,18 @@ class AudioError(RuntimeError):
 def run(
     command: list[str], timeout: int = 300, stdin: str | None = None
 ) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, input=stdin)
+    # UTF-8 explicitly: the default is the locale code page (cp1252 on most Windows
+    # machines), which cannot encode most non-Latin text sent on stdin and can fail to
+    # decode a tool's UTF-8 output. `replace` keeps an odd byte in a log from crashing.
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        input=stdin,
+    )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()[-400:]
         raise AudioError(f"{Path(command[0]).name} failed: {detail}")

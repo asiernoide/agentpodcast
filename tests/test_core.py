@@ -575,9 +575,11 @@ def test_second_render_reuses_cached_lines(home):
 
 def test_command_provider_uses_stdin_without_text_placeholder(tmp_path):
     out = tmp_path / "out.wav"
-    copy_stdin = "import sys; open(sys.argv[1], 'w').write(sys.stdin.read())"
-    audio.synth_command("hello {voice}", "v1", out, [sys.executable, "-c", copy_stdin, "{out}"])
-    assert out.read_text() == "hello {voice}"
+    # Copies the raw bytes, so the test sees exactly what the engine sent: UTF-8 on every OS.
+    copy_stdin = "import sys; open(sys.argv[1], 'wb').write(sys.stdin.buffer.read())"
+    text = "hello {voice} · こんにちは · łódź"
+    audio.synth_command(text, "v1", out, [sys.executable, "-c", copy_stdin, "{out}"])
+    assert out.read_bytes() == text.encode("utf-8")
 
 
 def test_skill_version_matches_the_engine():

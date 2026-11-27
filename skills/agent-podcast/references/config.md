@@ -138,7 +138,7 @@ audio:
 
 ### Local engines with `command`
 
-The command must write audio to `{out}`. ffmpeg converts whatever it writes, so WAV, AIFF or MP3 all work. If the template has no `{text}` placeholder, the line is sent on standard input instead, for engines that read from it.
+The command must write audio to `{out}`. ffmpeg converts whatever it writes, so WAV, AIFF or MP3 all work. If the template has no `{text}` placeholder, the line is sent on standard input instead, encoded as UTF-8 on every system, for engines that read from it.
 
 Linux, with `espeak-ng` (voices like `en-gb` or `es`):
 
