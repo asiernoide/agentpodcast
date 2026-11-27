@@ -43,6 +43,10 @@ DEFAULT_MAX_WINDOW_HOURS = 168.0
 # Stories younger than this keep full freshness in `since_last` mode, so that within a
 # daily window a story from midnight and one from 7 a.m. compete on relevance alone.
 DEFAULT_FRESH_HOURS = 48.0
+# Past the plateau, freshness never drops below this in `since_last` mode. At 0.75 the
+# whole effect of age (1 / 0.75 = 1.33) is about one topic keyword (x1.3): inside the
+# window, relevance decides and age only breaks ties.
+DEFAULT_FRESHNESS_FLOOR = 0.75
 FUTURE_TOLERANCE_HOURS = 2.0
 CLUSTER_THRESHOLD = 0.55
 
@@ -107,7 +111,7 @@ SHOW_KEYS: dict[str, set[str] | None] = {
     "show": {"title", "language", "timezone", "target_words", "style"},
     "edition": {
         "window", "window_hours", "overlap_hours", "max_window_hours", "half_life_hours",
-        "fresh_hours", "target_stories", "max_per_source",
+        "fresh_hours", "freshness_floor", "target_stories", "max_per_source",
     },
     "hosts": {"name", "voice", "rate", "pitch", "brief"},
     "topics": None,
@@ -290,6 +294,13 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
     )
     if fresh_hours is not None and fresh_hours < 0:
         raise ConfigError("edition.fresh_hours: cannot be negative")
+    freshness_floor = (
+        None
+        if edition_raw.get("freshness_floor") is None
+        else _as_float(edition_raw.get("freshness_floor"), "edition.freshness_floor", 0.0)
+    )
+    if freshness_floor is not None and not 0 <= freshness_floor < 1:
+        raise ConfigError("edition.freshness_floor: must be at least 0 and less than 1")
     target_stories = _as_int(edition_raw.get("target_stories"), "edition.target_stories", 8)
     if target_stories < 1:
         raise ConfigError("edition.target_stories: must be at least 1")
@@ -444,6 +455,7 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
             "max_window_hours": max_window_hours,
             "half_life_hours": half_life_hours,
             "fresh_hours": fresh_hours,
+            "freshness_floor": freshness_floor,
             "target_stories": target_stories,
             "max_per_source": max_per_source,
         },
@@ -832,11 +844,14 @@ def penalty_factor(text: str, scoring: dict[str, Any]) -> tuple[float, list[str]
     return factor, sorted(set(hits))
 
 
-def freshness_at(age_hours: float, fresh_hours: float, half_life_hours: float) -> float:
-    """1.0 up to `fresh_hours`, then halving every `half_life_hours`."""
+def freshness_at(
+    age_hours: float, fresh_hours: float, half_life_hours: float, floor: float = 0.0
+) -> float:
+    """1.0 up to `fresh_hours`, then decaying towards `floor`, halving the gap every `half_life_hours`."""
     if age_hours <= fresh_hours:
         return 1.0
-    return math.pow(0.5, (age_hours - fresh_hours) / half_life_hours)
+    decay = math.pow(0.5, (age_hours - fresh_hours) / half_life_hours)
+    return floor + (1.0 - floor) * decay
 
 
 def collection_window(
@@ -853,8 +868,9 @@ def collection_window(
     `fixed` mode it is always `window_hours`. `--hours` overrides both.
 
     Freshness keeps 1.0 for `fresh_hours` (in `since_last` mode, 48 by default) and
-    then halves every `half_life_hours` (by default half the window). Explicit values
-    in show.yaml win. In `fixed` mode the defaults are the old ones: no plateau and a
+    then decays towards `freshness_floor` (0.75), halving the gap every
+    `half_life_hours` (by default half the window). Explicit values in show.yaml win.
+    In `fixed` mode the defaults are the old ones: no plateau, no floor and a
     half-life of 18 hours.
     """
     mode = edition.get("window", "since_last")
@@ -881,6 +897,9 @@ def collection_window(
     half_life = edition.get("half_life_hours")
     if half_life is None:
         half_life = max(hours / 2, 1.0) if relative else DEFAULT_HALF_LIFE_HOURS
+    floor = edition.get("freshness_floor")
+    if floor is None:
+        floor = DEFAULT_FRESHNESS_FLOOR if relative else 0.0
     return {
         "start": iso(now - timedelta(hours=hours)),
         "end": iso(now),
@@ -889,6 +908,7 @@ def collection_window(
         "capped": capped,
         "fresh_hours": float(fresh),
         "half_life_hours": round(float(half_life), 2),
+        "freshness_floor": float(floor),
     }
 
 
@@ -909,6 +929,7 @@ def score_item(item: dict[str, Any], show: dict[str, Any], now: datetime) -> dic
             age_hours,
             show["edition"].get("fresh_hours") or 0.0,
             show["edition"].get("half_life_hours") or DEFAULT_HALF_LIFE_HOURS,
+            show["edition"].get("freshness_floor") or 0.0,
         )
 
     text = f"{item['title']} {item.get('summary', '')}"

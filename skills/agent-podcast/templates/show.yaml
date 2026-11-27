@@ -30,11 +30,13 @@ edition:
   overlap_hours: 12
   # After a long break, one episode never reaches further back than this (a week).
   max_window_hours: 168
-  # Freshness: full for stories younger than `fresh_hours` (48 by default), then
-  # halving every `half_life_hours` (half the window by default). Leave both unset
-  # unless you want to tune them.
+  # Freshness: full for stories younger than `fresh_hours` (48), then easing down
+  # towards `freshness_floor` (0.75), halving the gap every `half_life_hours` (half
+  # the window). Inside the window, relevance decides and age mostly breaks ties.
+  # Leave them unset unless you want to tune them.
   # fresh_hours: 48
   # half_life_hours: 42
+  # freshness_floor: 0.75
   # Maximum stories in the dossier.
   target_stories: 8
   # No single feed can take more than this many slots.

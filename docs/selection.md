@@ -1,6 +1,6 @@
 # How stories are selected
 
-`collect` turns every enabled feed into a short list of stories for the dossier. It uses fixed rules and no model, so the same configuration, feeds and clock always give the same selection. The keys mentioned here are documented in [`config.md`](../skills/agent-podcast/references/config.md); the code is in `scripts/core.py`.
+`collect` turns every enabled feed into a short list of stories for the dossier. It uses fixed rules and no model, so the same configuration, feeds, clock and episode history always give the same selection. The keys mentioned here are documented in [`config.md`](../skills/agent-podcast/references/config.md); the code is in `scripts/core.py`.
 
 ```mermaid
 flowchart LR
@@ -54,24 +54,31 @@ score = source weight × topic weight × freshness × keyword boost × impact bo
 |---|---|
 | source weight | the feed's `weight` (default 1.0) |
 | topic weight | the topic's `weight` in `show.yaml` (0.5 for an undeclared topic) |
-| freshness | 1.0 until `fresh_hours` (48), then `0.5 ^ ((age - fresh_hours) / half_life_hours)`, with half the window as the half-life |
+| freshness | 1.0 until `fresh_hours` (48), then down towards `freshness_floor` (0.75): see below |
 | keyword boost | `+interest_step` per topic keyword found, up to `interest_cap` |
 | impact boost | `+impact_step` per `impact_words` entry found, up to `impact_cap` |
 | penalties | each matching `penalties` rule multiplies by its `factor` |
 
-### Why freshness has a plateau
+### How freshness works
 
-Without it, a story from midnight would always lose to one from 7 a.m. the same morning, only for being a few hours older. That is not a news judgement. So every story younger than `fresh_hours` keeps full freshness and competes on relevance alone. The plateau must stay above one or two days for that to hold; with the defaults it covers the whole window of a daily show.
+The window already decides which stories are current enough to be in the episode. Inside it, an episode should carry the most important stories of the period, not the latest ones, so age is kept as a small factor that mostly breaks ties.
 
-Past the plateau, freshness halves every `half_life_hours`, which defaults to half the window, so a longer window does not bury its first days:
+```
+freshness = 1.0                                                     while age <= fresh_hours
+freshness = floor + (1 - floor) × 0.5 ^ ((age - fresh_hours) / half_life_hours)   after that
+```
+
+- **A plateau.** Every story younger than `fresh_hours` (48) keeps full freshness. Without it, a story from midnight would always lose to one from 7 a.m. the same morning, only for being a few hours older, which is not a news judgement. The plateau must stay above one or two days for that to hold; with the defaults it covers the whole window of a daily show.
+- **A gentle decay.** Past the plateau, the distance to the floor halves every `half_life_hours`, which defaults to half the window, so a longer window does not bury its first days.
+- **A floor.** Freshness never goes below `freshness_floor` (0.75). Age can then cost a story at most a factor of 1.33, about one topic keyword (×1.3). Topic, keywords and impact words, which can multiply a score by up to 2.2 and 1.8, always weigh more than age.
 
 | Cadence | Window | Half-life | Freshness of the oldest story |
 |---|---|---|---|
 | Daily | 36 h | 18 h | 1.0 (all inside the plateau) |
-| Every three days | 84 h | 42 h | 0.55 |
-| Weekly (capped) | 168 h | 84 h | 0.37 |
+| Every three days | 84 h | 42 h | 0.89 |
+| Weekly (capped) | 168 h | 84 h | 0.84 |
 
-Setting `fresh_hours` or `half_life_hours` in `show.yaml` replaces these defaults. In `fixed` mode the defaults are the old ones: no plateau and a half-life of 18 hours.
+Setting `fresh_hours`, `half_life_hours` or `freshness_floor` in `show.yaml` replaces these defaults: a lower floor favours recent stories more, a floor close to 1 almost ignores age. In `fixed` mode the defaults are the old ones: no plateau, no floor and a half-life of 18 hours.
 
 ## 3. Cluster
 

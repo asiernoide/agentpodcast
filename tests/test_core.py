@@ -575,11 +575,19 @@ def test_collection_window(edition, last_hours_ago, override, hours, fresh, half
     assert (window["hours"], window["fresh_hours"], window["half_life_hours"], window["capped"]) == (
         hours, fresh, half_life, capped,
     )
+    default_floor = 0.0 if edition.get("window") == "fixed" else core.DEFAULT_FRESHNESS_FLOOR
+    assert window["freshness_floor"] == edition.get("freshness_floor", default_floor)
 
 
-def test_freshness_has_a_plateau_then_halves():
+def test_freshness_has_a_plateau_then_decays_to_a_floor():
     assert core.freshness_at(40, 48, 42) == 1.0
     assert core.freshness_at(84, 48, 42) == pytest.approx(0.5 ** (36 / 42))
+    # With the default floor, the oldest story of a three-day window keeps 0.89, and no
+    # age costs more than one topic keyword (x1.3).
+    assert core.freshness_at(84, 48, 42, 0.75) == pytest.approx(0.75 + 0.25 * 0.5 ** (36 / 42))
+    assert core.freshness_at(10_000, 48, 42, 0.75) == pytest.approx(0.75)
+    with pytest.raises(core.ConfigError, match="freshness_floor"):
+        make_show(edition={"freshness_floor": 1})
 
 
 def test_last_collection_uses_rendered_episodes_only(home):

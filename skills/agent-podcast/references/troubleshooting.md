@@ -44,7 +44,7 @@ That is the validator doing its job. The figure is not in the summary of any sou
 
 ## The episode number is wrong
 
-`state/editions.json` maps edition dates to episode numbers. `render` assigns a stable number per date once and never renumbers. If a test render took a number you want back, remove that entry from the file yourself before publishing; the agent should not change it on its own. Do not put the number in the script.
+`state/editions.json` maps editions to episode numbers, with the time each episode's stories were collected. `render` assigns a stable number per edition once and never renumbers. The next episode's window also starts from the last rendered episode, so a test render moves it too. If a test render took a number you want back, or should not count as an episode, remove that entry from the file yourself before publishing; the agent should not change it on its own. Do not put the number in the script.
 
 ## The mp3 has no title in the chat app
 

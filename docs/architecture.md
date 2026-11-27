@@ -56,13 +56,14 @@ flowchart LR
     script -- "read by" --- render
     episode -- "written by" --- render
     ledger -- "updated by" --- render
+    ledger -- "read by" --- collect
     collect -- "fetches" --- feeds
     render -- "calls" --- tts
 ```
 
 What the diagram shows:
 
-- **Selection is reproducible.** `collect` only depends on the config, the feeds and the clock. The same inputs give the same stories. See [How stories are selected](selection.md).
+- **Selection is reproducible.** `collect` only depends on the config, the feeds, the clock and when the last episode was collected (in `state/editions.json`), which sets the window. The same inputs give the same stories. See [How stories are selected](selection.md).
 - **The model cannot skip the checks.** The agent only writes `script.md`; the mp3 comes out of `render`, which runs the same validation as `check` and refuses a script with errors.
 - **The episode number has one owner.** `render` assigns it in `state/editions.json`; neither the agent nor the script sets it.
 - **Network use is explicit.** Feeds in `collect`, the TTS provider in `render`, and whatever the agent opens to verify a story or deliver the episode.
@@ -71,7 +72,7 @@ What the diagram shows:
 
 | # | Step | Who | Reads | Writes |
 |---|------|-----|-------|--------|
-| 1 | `collect` | engine | `config/`, the feeds | `data/<edition>/candidates.json`, `selected.json` |
+| 1 | `collect` | engine | `config/`, the feeds, `state/editions.json` (for the window) | `data/<edition>/candidates.json`, `selected.json` |
 | 2 | `brief` | engine | `selected.json`, `show.yaml` | `data/<edition>/brief.md` |
 | 3 | write | agent | `brief.md`, the original articles | `data/<edition>/script.md` |
 | 4 | `check` | engine | `script.md`, `selected.json` | nothing: errors and warnings on screen |
@@ -128,7 +129,7 @@ How to set one up: [Scheduling](scheduling.md).
 | `scripts/` | the show's own copy of the engine | `init` (refreshed with `init --update`) |
 | `data/<edition>/` | `candidates.json`, `selected.json`, `brief.md`, `script.md`, `sources.md` | `collect`, `brief`, the agent, `render` |
 | `output/` | one mp3 per edition | `render` |
-| `state/` | `editions.json`, the episode ledger | `render` |
+| `state/` | `editions.json`: each episode's number and when its stories were collected; `collect` reads it to set the window | `render` |
 | `cache/tts/<edition>/` | synthesised lines, reused by a second render of the same edition | `render` |
 
 Nothing outside the show directory is touched. Move it, copy it or delete it.
