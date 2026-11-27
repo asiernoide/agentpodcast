@@ -2,6 +2,19 @@
 
 Bug reports and feature requests are welcome through the [issue templates](https://github.com/asiernoide/agentpodcast/issues/new/choose). Never paste API keys, tokens or private feed URLs.
 
+## Writing issues
+
+Descriptive and concrete, but as short as possible:
+
+- **Title:** the problem or the change in one line (`[Sources: 1-4] is read as sources 1 and 4`).
+- **Problem:** what happens and why it matters, in a few sentences.
+- **Example:** the smallest config, script or command that shows it, with what you got and what you expected.
+- **Done when:** the behaviour that must change, and anything that must not.
+
+Leave out background, alternatives and design detail unless the issue is about them. One problem per issue; link related ones (`#4`) instead of repeating them.
+
+Set the issue type: **Bug** for something that does not work as documented, **Feature** for new behaviour, **Task** for docs, CI or test work. The templates set it for you.
+
 ## Repository layout
 
 ```
