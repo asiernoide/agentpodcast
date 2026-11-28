@@ -62,4 +62,4 @@ CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) compiles the scri
 - What the agent needs to operate (config keys, the script format, troubleshooting) goes in `skills/agent-podcast/references/`, because it ships with the skill.
 - Explanations, rationale and guides for people go in `docs/`, linking to `references/` instead of copying its tables.
 - The README stays short: what the project is, how it works at a glance, and links here.
-- A change in behaviour updates the docs in the same pull request, and gets a line in [`CHANGELOG.md`](../CHANGELOG.md) under `Unreleased`.
+- A change in behaviour updates the docs in the same pull request, and gets a short, plain line in [`CHANGELOG.md`](../CHANGELOG.md) under the next version, which the maintainer sets at release time.

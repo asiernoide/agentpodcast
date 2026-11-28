@@ -20,7 +20,7 @@ from typing import Any, Iterable
 import feedparser
 import yaml
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 CONFIG_DIR = "config"
 DATA_DIR = "data"
