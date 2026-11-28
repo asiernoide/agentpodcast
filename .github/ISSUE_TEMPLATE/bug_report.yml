@@ -71,7 +71,7 @@ body:
     attributes:
       label: Engine version
       description: Output of `uv run scripts/agentpodcast.py --version`.
-      placeholder: "0.2.0"
+      placeholder: "0.3.0"
     validations:
       required: true
   - type: dropdown
