@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# The job only reads the code; the token gets no write access.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
