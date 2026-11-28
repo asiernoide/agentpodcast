@@ -6,11 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - Issue templates for bug reports and feature requests, with links to the troubleshooting guide and the configuration reference. They set the GitHub issue type (`Bug` or `Feature`) as well as the label.
 - A `docs/` folder with guides for people: architecture, how stories are selected, install (including Windows and running without `uv`), scheduling, voices, a worked example and contributing.
-- CI also runs on Windows, with Python 3.10 and 3.13.
+- CI also runs on Windows, with Python 3.10 and 3.13. Its token is read-only, and Dependabot keeps its actions up to date.
 - `SKILL.md` gives the Windows commands for running without `uv` (the venv keeps its interpreter in `Scripts\`, not `bin/`).
 
 ### Changed
@@ -114,3 +116,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `state`: episode ledger.
 - Hermes skill with a daily blueprint; the same SKILL.md works with any agent
   that can read instructions and run commands.
+
+[Unreleased]: https://github.com/asiernoide/agentpodcast/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/asiernoide/agentpodcast/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/asiernoide/agentpodcast/compare/v0.1.2...v0.2.0
+[0.1.2]: https://github.com/asiernoide/agentpodcast/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/asiernoide/agentpodcast/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/asiernoide/agentpodcast/releases/tag/v0.1.0
