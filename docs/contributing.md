@@ -2,6 +2,12 @@
 
 Bug reports and feature requests are welcome through the [issue templates](https://github.com/asiernoide/agentpodcast/issues/new/choose). Never paste API keys, tokens or private feed URLs.
 
+## Maintainer and pull requests
+
+Agent Podcast is created and maintained by Asier Gallego Roca, who sets the project's direction. Pull requests from anyone are welcome; each one is reviewed and merged by the maintainer, and there are no other committers.
+
+By opening a pull request you agree that your contribution is licensed under the project's [MIT license](../LICENSE). You keep the copyright of your changes, and your authorship stays in the git history.
+
 ## Writing issues
 
 Descriptive and concrete, but as short as possible:
@@ -20,6 +26,7 @@ Set the issue type: **Bug** for something that does not work as documented, **Fe
 ```
 skills/agent-podcast/       the skill: everything that ships to the agent
   SKILL.md                  instructions the agent follows
+  LICENSE                   copy of the root LICENSE, so it ships with the skill
   scripts/agentpodcast.py   command line (init, doctor, collect, brief, check, render, voices, state)
   scripts/core.py           config, feeds, scoring, clustering, selection, brief, script checks
   scripts/audio.py          TTS providers, ffmpeg assembly, tags
