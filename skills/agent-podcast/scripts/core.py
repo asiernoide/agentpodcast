@@ -16,6 +16,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
+from urllib.parse import unquote
 
 import feedparser
 import yaml
@@ -759,6 +760,26 @@ def parse_feed(
     return items
 
 
+# A pre-release marker as its own token, with an optional number: `rc`, `rc0`,
+# `-rc.1`, `beta2`, `Alpha 3`, `1.0rc1`. Not inside other words (`search`, `alphabet`).
+PRERELEASE_RE = re.compile(
+    r"pre-?release|(?<![a-z])(?:alpha|beta|rc|nightly|snapshot)(?:[._-]?\d+)?(?![a-z])",
+    re.I,
+)
+
+
+def is_prerelease(title: str, link: str = "") -> bool:
+    """True when the release title or the tag in its link looks like a pre-release.
+
+    GitHub's releases feed uses the release name as the title, which can drop the
+    suffix the tag has (`v0.40.20` for the tag `v0.40.20-rc0`), so the tag is checked too.
+    """
+    tag = ""
+    if "/releases/tag/" in link:
+        tag = unquote(link.split("/releases/tag/", 1)[1].split("?", 1)[0].split("#", 1)[0])
+    return bool(PRERELEASE_RE.search(title) or (tag and PRERELEASE_RE.search(tag)))
+
+
 def parse_github_releases(
     raw: bytes,
     project: dict[str, Any],
@@ -772,11 +793,10 @@ def parse_github_releases(
     if project.get("max_age_days"):
         max_age = min(float(project["max_age_days"]) * 24, window_hours)
     stable_only = bool(project.get("stable_only", True))
-    unstable = re.compile(r"pre-?release|alpha|beta|\brc\b|nightly|snapshot", re.I)
     items: list[dict[str, Any]] = []
     for entry in parsed.entries[:5]:
         title = clean_html(str(entry.get("title", "")), limit=200)
-        if not title or (stable_only and unstable.search(title)):
+        if not title or (stable_only and is_prerelease(title, str(entry.get("link", "")))):
             continue
         published = entry_date(entry, str(entry.get("link", "")), now)
         if published is None:
