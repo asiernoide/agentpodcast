@@ -13,7 +13,7 @@
 
 It is packaged as an [Agent Skill](skills/agent-podcast/SKILL.md): a `SKILL.md` plus plain Python scripts, so it works with Hermes, Claude Code, Codex, Cursor, Gemini CLI or any agent that can read instructions and run commands.
 
-▶️ **[Listen to a sample episode](https://github.com/asiernoide/agentpodcast/raw/main/.github/assets/sample-episode.mp3)** (2 min, two hosts, free Edge TTS voices). Made from real tech, AI and science news, written by the agent and checked by the engine.
+▶️ **[Listen to a sample episode](https://cdn.jsdelivr.net/gh/asiernoide/agentpodcast@main/.github/assets/sample-episode.mp3)** (2 min, two hosts, free Edge TTS voices). Made from real tech, AI and science news, written by the agent and checked by the engine.
 
 <details>
 <summary>How the sample was made</summary>
