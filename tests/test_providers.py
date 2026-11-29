@@ -79,6 +79,51 @@ def test_voice_settings_must_be_a_mapping():
 
 
 # --------------------------------------------------------------------------- #
+# Edge
+# --------------------------------------------------------------------------- #
+def fake_edge(monkeypatch, failures: int):
+    """Edge that drops the connection `failures` times, then writes audio. No real sleeps."""
+    calls = {"runs": 0, "sleeps": []}
+
+    def run(command, timeout=300, stdin=None):
+        calls["runs"] += 1
+        if calls["runs"] <= failures:
+            raise audio.AudioError("edge-tts failed: ConnectionClosedBeforeAudio")
+        out = command[command.index("--write-media") + 1]
+        with open(out, "wb") as handle:
+            handle.write(b"ID3")
+
+    monkeypatch.setattr(audio, "run", run)
+    monkeypatch.setattr(audio, "edge_command", lambda: ["edge-tts"])
+    monkeypatch.setattr(audio.time, "sleep", lambda seconds: calls["sleeps"].append(seconds))
+    return calls
+
+
+def test_edge_waits_longer_between_retries(monkeypatch, tmp_path):
+    calls = fake_edge(monkeypatch, failures=2)
+    out = tmp_path / "line.mp3"
+    audio.synth_edge("Hello", "en-US-AvaMultilingualNeural", "+0%", "+0Hz", out)
+    assert out.stat().st_size > 0
+    assert calls["runs"] == 3
+    assert calls["sleeps"] == [2.0, 5.0]
+
+
+def test_edge_gives_up_after_the_last_retry(monkeypatch, tmp_path):
+    calls = fake_edge(monkeypatch, failures=10)
+    with pytest.raises(audio.AudioError, match="ConnectionClosedBeforeAudio"):
+        audio.synth_edge("Hello", "en-US-AvaMultilingualNeural", "+0%", "+0Hz", tmp_path / "line.mp3")
+    assert calls["runs"] == 4
+    # No wait before the first attempt, none after the last one.
+    assert calls["sleeps"] == [2.0, 5.0, 10.0]
+
+
+def test_edge_does_not_wait_when_the_first_attempt_works(monkeypatch, tmp_path):
+    calls = fake_edge(monkeypatch, failures=0)
+    audio.synth_edge("Hello", "en-US-AvaMultilingualNeural", "+0%", "+0Hz", tmp_path / "line.mp3")
+    assert calls["sleeps"] == []
+
+
+# --------------------------------------------------------------------------- #
 # OpenAI
 # --------------------------------------------------------------------------- #
 def test_openai_request_shape(tmp_path, monkeypatch):

@@ -11,7 +11,7 @@ The ids in `[Sources: ...]` are positions in `data/<edition>/selected.json`, so 
 ## `edge-tts` fails or produces no audio
 
 - It needs network access to Microsoft's speech endpoint.
-- Run `render` again; transient failures happen, and the lines that already worked are reused.
+- Each line is tried up to four times, waiting 2, 5 and 10 seconds between attempts. If it still fails, run `render` again; the lines that already worked are reused.
 - Behind a proxy that intercepts TLS, edge-tts can fail with `CERTIFICATE_VERIFY_FAILED`. It verifies against its own certificate bundle, so the fix belongs to that machine's network setup, or use another provider.
 - If it keeps failing, switch `audio.provider` to `command` with a local engine, or wait.
 - A very long line can time out. Split it into two lines.

@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import wave
@@ -101,7 +102,12 @@ def edge_command() -> list[str]:
     return [sys.executable, "-m", "edge_tts"]
 
 
-def synth_edge(text: str, voice: str, rate: str, pitch: str, out_mp3: Path, retries: int = 3) -> None:
+# Seconds to wait before each new attempt. Edge drops connections now and then
+# (`ConnectionClosedBeforeAudio`); retrying straight away tends to hit the same drop.
+EDGE_RETRY_DELAYS = (2.0, 5.0, 10.0)
+
+
+def synth_edge(text: str, voice: str, rate: str, pitch: str, out_mp3: Path, retries: int = 4) -> None:
     command = edge_command() + [
         "--voice",
         voice,
@@ -113,6 +119,8 @@ def synth_edge(text: str, voice: str, rate: str, pitch: str, out_mp3: Path, retr
     ]
     last: Exception | None = None
     for attempt in range(retries):
+        if attempt:
+            time.sleep(EDGE_RETRY_DELAYS[min(attempt, len(EDGE_RETRY_DELAYS)) - 1])
         try:
             run(command, timeout=120)
             if out_mp3.exists() and out_mp3.stat().st_size > 0:
