@@ -28,6 +28,7 @@ import socket
 import sys
 import time
 import urllib.request
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,7 @@ from core import (
     render_brief,
     score_item,
     script_edition,
+    quota_hint,
     select_stories,
     split_frontmatter,
     unknown_keys,
@@ -403,7 +405,9 @@ def command_collect(args: argparse.Namespace) -> int:
     vetoed = [item for item in items if item.get("vetoed")]
     items = [item for item in items if not item.get("vetoed")]
     clusters = cluster_items(items, show)
-    selected = select_stories(clusters, show)
+    quota_skips: Counter[str] = Counter()
+    selected = select_stories(clusters, show, quota_skips)
+    hint = quota_hint(selected, show, quota_skips)
 
     payload = {
         "edition": edition,
@@ -448,6 +452,8 @@ def command_collect(args: argparse.Namespace) -> int:
         say(f"Sources down: {', '.join(error['id'] for error in errors)}")
     if vetoed:
         say(f"Vetoed: {len(vetoed)}")
+    if hint:
+        warn(hint)
     say(f"\nSelection ({len(selected)} stories):\n")
     for index, story in enumerate(selected, 1):
         age = f"{story.get('age_hours', '?'):>5} h" if story.get("age_hours") is not None else "  n/a"

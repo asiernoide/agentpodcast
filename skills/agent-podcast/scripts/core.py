@@ -1011,12 +1011,17 @@ def cluster_items(
     return sorted(clusters, key=lambda entry: entry["score"], reverse=True)
 
 
-def select_stories(clusters: list[dict[str, Any]], show: dict[str, Any]) -> list[dict[str, Any]]:
+def select_stories(
+    clusters: list[dict[str, Any]],
+    show: dict[str, Any],
+    quota_skips: Counter[str] | None = None,
+) -> list[dict[str, Any]]:
     """Take the best clusters first, skipping any that would break a limit.
 
     Four limits apply: `target_stories` in total, `max_per_source` per feed,
     each topic's `quota` and each family's `max`. Topic weight is already part
-    of the score, so there is no separate pass per topic.
+    of the score, so there is no separate pass per topic. `quota_skips`, when
+    given, counts per topic the stories skipped only because the quota was full.
     """
     topics = show["topics"]
     target = int(show["edition"]["target_stories"])
@@ -1048,6 +1053,8 @@ def select_stories(clusters: list[dict[str, Any]], show: dict[str, Any]) -> list
         if per_source[source] >= max_per_source:
             continue
         if per_topic[topic] >= int(topics.get(topic, {}).get("quota", target)):
+            if quota_skips is not None:
+                quota_skips[topic] += 1
             continue
         if family is not None and per_family[family] >= family_limits[family]:
             continue
@@ -1058,6 +1065,21 @@ def select_stories(clusters: list[dict[str, Any]], show: dict[str, Any]) -> list
         cluster["family"] = family
         selected.append(cluster)
     return selected
+
+
+def quota_hint(selected: list[dict[str, Any]], show: dict[str, Any], quota_skips: Counter[str]) -> str:
+    """A note when topic quotas leave the selection short of `target_stories`."""
+    target = int(show["edition"]["target_stories"])
+    if len(selected) >= target or not quota_skips:
+        return ""
+    full = ", ".join(
+        f"{topic} (quota {show['topics'][topic]['quota']}, {count} more skipped)"
+        for topic, count in sorted(quota_skips.items())
+    )
+    return (
+        f"{len(selected)} of {target} stories: topic quota full for {full}. "
+        "Raise or remove the quota in show.yaml to fill target_stories."
+    )
 
 
 # --------------------------------------------------------------------------- #
