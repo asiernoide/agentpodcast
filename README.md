@@ -15,10 +15,10 @@ It is packaged as an [Agent Skill](skills/agent-podcast/SKILL.md): a `SKILL.md` 
 
 [![Listen to a sample episode · 2 min](https://img.shields.io/badge/%E2%96%B6%20Listen%20to%20a%20sample%20episode-2%20min-8A2BE2?style=for-the-badge&labelColor=24292f)](https://cdn.jsdelivr.net/gh/asiernoide/agentpodcast@main/.github/assets/sample-episode.mp3)
 
-Two hosts, free Edge TTS voices. Made from real tech, AI and science news, written by the agent and checked by the engine.
-
 <details>
 <summary>How the sample was made</summary>
+
+Two hosts, free Edge TTS voices. Made from real tech, AI and science news, written by the agent and checked by the engine.
 
 | | |
 |---|---|
