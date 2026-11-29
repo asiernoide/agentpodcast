@@ -15,6 +15,21 @@ It is packaged as an [Agent Skill](skills/agent-podcast/SKILL.md): a `SKILL.md` 
 
 ▶️ **[Listen to a sample episode](https://github.com/asiernoide/agentpodcast/raw/main/.github/assets/sample-episode.mp3)** (2 min, two hosts, free Edge TTS voices). Made from real tech, AI and science news, written by the agent and checked by the engine.
 
+<details>
+<summary>How the sample was made</summary>
+
+| | |
+|---|---|
+| Show | *The Morning Diff* #1 · "Icy moons and maths machines", in English |
+| Agent | Claude Code with Claude Opus 5.5, which wrote the script from the brief |
+| Hosts | Ada (`en-US-AvaMultilingualNeural`) and Leo (`en-US-AndrewMultilingualNeural`), Edge TTS, default rate and pitch |
+| Feeds | The Verge AI, TechCrunch AI, Ars Technica, IEEE Spectrum, New Scientist |
+| Topics | `ai`, `tech` and `science`, up to 3 stories each, with vetoes for politics and conflict |
+| Selection | 7 stories from a 120-hour window, 5 used in the script |
+| Length | Target of 320 words; the script has 312, and `check` found no errors or warnings |
+
+</details>
+
 ## What it does
 
 - Watches RSS/Atom feeds and GitHub releases.
