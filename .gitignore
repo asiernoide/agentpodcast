@@ -5,6 +5,7 @@ __pycache__/
 venv/
 .env
 *.mp3
+!.github/assets/sample-episode.mp3
 *.wav
 data/
 output/
