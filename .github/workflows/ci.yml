@@ -33,9 +33,16 @@ jobs:
         if: runner.os == 'Windows'
         # A static build from BtbN/FFmpeg-Builds on GitHub Releases: the Chocolatey feed
         # was down for minutes at a time (504s). Chocolatey stays as the fallback.
+        # Asset names carry the ffmpeg version and old ones are removed, so pick the
+        # newest release build (n<version>) at run time instead of pinning a name.
         env:
-          FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip
+          GH_TOKEN: ${{ github.token }}
         run: |
+          base=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest
+          asset=$(gh release view latest --repo BtbN/FFmpeg-Builds --json assets -q '.assets[].name' \
+            | grep -E '^ffmpeg-n[0-9.]+-latest-win64-gpl-shared-[0-9.]+\.zip$' | sort -V | tail -1) || true
+          FFMPEG_URL="$base/${asset:-ffmpeg-master-latest-win64-gpl-shared.zip}"
+          echo "ffmpeg build: $FFMPEG_URL"
           if curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "$RUNNER_TEMP/ffmpeg.zip" "$FFMPEG_URL"; then
             unzip -q "$RUNNER_TEMP/ffmpeg.zip" -d "$RUNNER_TEMP/ffmpeg"
             cygpath -w "$(ls -d "$RUNNER_TEMP"/ffmpeg/*/bin)" >> "$GITHUB_PATH"
