@@ -61,9 +61,11 @@ A mapping. Every feed points at one topic.
 topics:
   ai:
     weight: 1.2        # score multiplier
-    quota: 3           # maximum stories from this topic per edition
+    quota: 3           # optional: maximum stories from this topic per edition
     keywords: ["model", "agent", "inference"]   # score boost when present
 ```
+
+`quota` defaults to `target_stories`, so one topic can fill the whole edition. Set a lower quota only to keep room for other topics: with `target_stories: 8` and topics capped at 4 and 2, an edition never has more than 6 stories. When quotas leave the selection short while candidates remain, `collect` prints a `[WARN]` naming the full topics.
 
 A feed whose topic is not declared still works, but its stories get weight `0.5` and no topic quota: they compete for the global slots, limited only by `target_stories`, `max_per_source` and families. `doctor` warns about it. Declare every topic you use.
 

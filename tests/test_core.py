@@ -364,6 +364,51 @@ def test_selection_respects_topic_quota():
     assert len(core.select_stories(clusters, show)) == 1
 
 
+def test_fresh_init_fills_target_with_one_topic(tmp_path):
+    target = tmp_path / "tech-show"
+    agentpodcast.command_init(argparse.Namespace(home=str(target), force=False))
+    show = core.load_show(target)
+    wanted = show["edition"]["target_stories"]
+    clusters = [
+        {"title": f"T{i}", "summary": "", "topic": "tech", "source_id": f"s{i}",
+         "source_name": f"S{i}", "score": 10.0 - i, "sources": []}
+        for i in range(wanted * 3)
+    ]
+    assert len(core.select_stories(clusters, show)) == wanted
+    assert "release" not in show["topics"]["tech"]["keywords"]
+
+
+def test_quota_hint_names_the_full_topic():
+    show = make_show(
+        edition={"target_stories": 4, "max_per_source": 10},
+        topics={"tech": {"weight": 1.0, "quota": 2}},
+    )
+    clusters = [
+        {"title": f"T{i}", "summary": "", "topic": "tech", "source_name": f"S{i}", "score": 5.0 - i, "sources": []}
+        for i in range(5)
+    ]
+    skips = core.Counter()
+    selected = core.select_stories(clusters, show, skips)
+    assert len(selected) == 2
+    hint = core.quota_hint(selected, show, skips)
+    assert "2 of 4 stories" in hint
+    assert "tech (quota 2, 3 more skipped)" in hint
+
+
+def test_no_quota_hint_when_target_is_reached():
+    show = make_show(
+        edition={"target_stories": 2, "max_per_source": 10},
+        topics={"tech": {"weight": 1.0, "quota": 2}},
+    )
+    clusters = [
+        {"title": f"T{i}", "summary": "", "topic": "tech", "source_name": f"S{i}", "score": 5.0 - i, "sources": []}
+        for i in range(5)
+    ]
+    skips = core.Counter()
+    selected = core.select_stories(clusters, show, skips)
+    assert core.quota_hint(selected, show, skips) == ""
+
+
 def test_selection_respects_family_limit():
     show = make_show(
         edition={"target_stories": 3, "max_per_source": 3},

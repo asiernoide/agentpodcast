@@ -87,7 +87,7 @@ Then create the show:
 uv run "$SKILL_DIR/scripts/agentpodcast.py" init --home ~/Podcasts/<slug>
 ```
 
-Write `config/show.yaml` and `config/sources.yaml` from the answers. Keep the comments. Declare in `topics:` every topic a feed uses. Do not invent feeds: use only what the user gave or confirmed. Then:
+Write `config/show.yaml` and `config/sources.yaml` from the answers. Keep the comments. Declare in `topics:` every topic a feed uses. Do not invent feeds: use only what the user gave or confirmed. Add GitHub `projects` only for repositories the user names; finding feeds for a topic never adds one. Then:
 
 ```bash
 cd ~/Podcasts/<slug>

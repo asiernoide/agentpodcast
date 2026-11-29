@@ -63,14 +63,14 @@ topics:
   # topic quota or its family is full, and selection stops at target_stories.
   news:
     weight: 1.0
-    # Maximum stories from this topic in an edition.
-    quota: 8
+    # Optional: maximum stories from this topic in an edition. Without it, one
+    # topic can fill all of target_stories. Set it only to keep room for others.
+    # quota: 4
     # Words that raise a story's score when they appear in the headline or summary.
     keywords: []
   tech:
     weight: 0.8
-    quota: 4
-    keywords: ["release", "security", "chip", "open source"]
+    keywords: ["security", "chip", "open source"]
 
 scoring:
   # All word lists match whole words, ignoring case and accents.
