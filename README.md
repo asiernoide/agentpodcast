@@ -132,6 +132,10 @@ Everything lives in the show directory. Move it, copy it or delete it; nothing o
 - Not a hosted service. Edge TTS is free and needs no key; ElevenLabs, OpenAI and Gemini use your own key; `audio.provider: command` wraps anything else.
 - Not a feed catalogue. You decide what you read.
 
+## Author
+
+Created and maintained by [Asier Gallego Roca](https://github.com/asiernoide). Contributions are welcome through pull requests; every one is reviewed and merged by the maintainer, who also decides the project's direction.
+
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+MIT, © 2026 Asier Gallego Roca. See [`LICENSE`](LICENSE). Copies and derived works must keep that copyright and license notice.
