@@ -196,7 +196,7 @@ projects:
     stable_only: true
 ```
 
-`repo` and `topic` are required. `stable_only: true` (the default) skips release titles containing pre-release, alpha, beta, rc, nightly or snapshot. Releases follow the edition window like any feed; `max_age_days` can only make it shorter for one project.
+`repo` and `topic` are required. `stable_only: true` (the default) skips releases whose title or tag contains pre-release, alpha, beta, rc, nightly or snapshot, with or without a number (`rc0`, `-beta.2`). Releases follow the edition window like any feed; `max_age_days` can only make it shorter for one project.
 
 ## Adding feeds from an OPML file
 

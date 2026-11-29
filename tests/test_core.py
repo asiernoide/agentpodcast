@@ -226,6 +226,56 @@ def test_exclude_matches_whole_words():
     assert len(core.parse_feed(raw, source, datetime.now(timezone.utc), 36)) == 1
 
 
+@pytest.mark.parametrize(
+    "title, link",
+    [
+        ("v0.40.19-rc0", ""),
+        ("v2.0.0-rc.1", ""),
+        ("1.0rc1", ""),
+        ("Beta 2", ""),
+        ("v3.1.0-alpha", ""),
+        ("Nightly build", ""),
+        ("v4 pre-release", ""),
+        # The release name drops the suffix; only the tag says it is a release candidate.
+        ("v0.40.20", "https://github.com/ollama/ollama/releases/tag/v0.40.20-rc0"),
+    ],
+)
+def test_prereleases_are_detected(title, link):
+    assert core.is_prerelease(title, link)
+
+
+@pytest.mark.parametrize(
+    "title, link",
+    [
+        ("v0.40.19", "https://github.com/ollama/ollama/releases/tag/v0.40.19"),
+        ("b12846", "https://github.com/ggml-org/llama.cpp/releases/tag/b12846"),
+        ("Search and alphabet fixes", ""),
+        ("Source release 2.0", ""),
+    ],
+)
+def test_stable_releases_are_kept(title, link):
+    assert not core.is_prerelease(title, link)
+
+
+def test_github_releases_skip_prereleases_by_tag_and_title():
+    now = datetime.now(timezone.utc)
+    updated = (now - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    releases = [("v0.40.20", "v0.40.20-rc0"), ("v0.40.19", "v0.40.19"), ("v0.40.19-rc0", "v0.40.19-rc0")]
+    raw = (
+        '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">'
+        + "".join(
+            f'<entry><title>{title}</title><updated>{updated}</updated>'
+            f'<link rel="alternate" href="https://github.com/o/r/releases/tag/{tag}"/></entry>'
+            for title, tag in releases
+        )
+        + "</feed>"
+    ).encode("utf-8")
+    project = {"id": "r", "name": "R", "repo": "o/r", "topic": "news"}
+    assert [entry["title"] for entry in core.parse_github_releases(raw, project, now, 36)] == ["R: v0.40.19"]
+    project["stable_only"] = False
+    assert len(core.parse_github_releases(raw, project, now, 36)) == 3
+
+
 def test_parse_feed_rejects_garbage():
     with pytest.raises(core.FeedError):
         core.parse_feed(b"not xml", {"id": "s", "name": "S"}, datetime.now(timezone.utc), 36)
