@@ -776,6 +776,11 @@ def parse_feed(
     seen_urls: set[str] = set()
     for entry in parsed.entries:
         title = clean_html(str(entry.get("title", "")), limit=300)
+        publisher = entry.get("source", {}).get("title")
+        if publisher:
+            suffix = f" - {clean_html(str(publisher), limit=300)}"
+            if title.casefold().endswith(suffix.casefold()):
+                title = title[: -len(suffix)].rstrip()
         if not title:
             continue
         url = entry_link(entry)

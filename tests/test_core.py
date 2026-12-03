@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from pathlib import Path
 
 import pytest
@@ -193,6 +194,36 @@ def test_parse_feed_applies_window_and_excludes():
     items = core.parse_feed(raw, source, datetime.now(timezone.utc), 36)
     # A date far in the future is not trusted, and with no other date the item is dropped.
     assert [entry["title"] for entry in items] == ["AI model released"]
+
+
+def test_parse_feed_strips_google_news_publisher_suffix():
+    now = datetime.now(timezone.utc)
+    date = format_datetime(now, usegmt=True)
+    raw = (
+        '<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title>'
+        '<item><title>La inflación baja al 2,8% en noviembre - Europa Press</title>'
+        f'<link>https://example.com/inflation</link><pubDate>{date}</pubDate>'
+        '<source url="https://europapress.es">Europa Press</source>'
+        '<description>El IPC se modera.</description></item>'
+        '<item><title>El paro registrado sube en 20.000 personas - Europa Press</title>'
+        f'<link>https://example.com/unemployment</link><pubDate>{date}</pubDate>'
+        '<source url="https://europapress.es">Europa Press</source>'
+        '<description>El desempleo crece.</description></item>'
+        '<item><title>A normal headline - Europa Press</title>'
+        f'<link>https://example.com/normal</link><pubDate>{date}</pubDate>'
+        '</item></channel></rss>'
+    ).encode()
+    items = core.parse_feed(raw, {"id": "s", "name": "S"}, now, 36)
+
+    assert [entry["title"] for entry in items] == [
+        "La inflación baja al 2,8% en noviembre",
+        "El paro registrado sube en 20.000 personas",
+        "A normal headline - Europa Press",
+    ]
+    assert not core._same_story(
+        [core._article_tokens(items[0]["title"], items[0]["summary"])],
+        [core._article_tokens(items[1]["title"], items[1]["summary"])],
+    )
 
 
 def test_entries_without_a_feed_date_use_fallbacks_or_are_dropped():

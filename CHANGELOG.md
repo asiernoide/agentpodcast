@@ -2,6 +2,12 @@
 
 Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- Google News publisher suffixes no longer make unrelated headlines look like the same story. (#47)
+
 ## [0.3.0] - 2026-11-28
 
 ### Added
