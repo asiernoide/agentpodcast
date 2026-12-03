@@ -102,7 +102,7 @@ Work from the show directory, with the show's copy of the engine (`uv run script
 
 1. **Collect.** `collect` fetches the feeds, scores, clusters and selects. It writes `data/<edition>/selected.json` and `candidates.json`. The edition is today's date on this machine's clock. The window covers the time since the last rendered episode plus 12 hours, so it follows the cadence by itself. If the last episode is more than a week old, `doctor` warns that the window will be capped at a week: when the user is here, ask first whether to produce a capped episode, use another window (`collect --hours N`) or skip; in a scheduled run, go ahead and mention it in the delivery.
 2. **Brief.** `brief` writes `data/<edition>/brief.md`: the stories, their summaries, links and the script format.
-3. **Write.** Read `brief.md`. Open the original links for the stories that matter and verify the facts you intend to use. When a story lists other coverage, the newest article may carry the latest state of the story; use it if it is about the same thing. Write `data/<edition>/script.md` in the show language.
+3. **Write.** Read `brief.md`. Open the original links for the stories that matter and verify the facts you intend to use. When a story lists other coverage, the newest article may carry the latest state of the story; use it if it is about the same thing. A story marked as already covered in an earlier episode gets only what is new since then, briefly; drop it if nothing is. Write `data/<edition>/script.md` in the show language.
 4. **Check.** `check data/<edition>/script.md`. Fix every error. Read the warnings: a figure that is not in the cited stories' articles must be verified or removed.
 5. **Render.** `render data/<edition>/script.md`. It synthesises, masters and tags `output/<edition>.mp3`, and writes `data/<edition>/sources.md`. Lines already synthesised for this edition are reused, so a second render after a fix is cheap.
 6. **Deliver.** Send the mp3 with your own messaging tool, then the sources list as a separate message. If there is no gateway, leave both files where they are and tell the user the exact paths.
@@ -136,7 +136,7 @@ Write the schedule in the user's timezone, or convert it if the scheduler runs i
 - **`check` warnings are not bugs.** They are the list of claims to verify.
 - **No secrets in YAML.** Keys belong in the environment; the engine has no credentials of its own.
 - **`collect` will not replace the selection under a written script.** The ids in `[Sources: ...]` are positions in `selected.json`. If the edition already has `script.md` or an mp3, `collect` refuses; carry on from the existing selection (a retried scheduled run does exactly that). Use `--force` only when the user wants a new selection, and then rewrite the script from the new `brief.md`.
-- **Do not hand-edit `state/editions.json`.** Episode numbers are assigned by `render`, and the next window starts from the last rendered episode. If a test render took a number (and so moved the window), tell the user and let them decide.
+- **Do not hand-edit `state/editions.json` or `state/covered.json`.** Episode numbers are assigned by `render`, and the next window starts from the last rendered episode. `covered.json` is what keeps the next episodes from repeating this one. If a test render took a number (and so moved the window and the memory), tell the user and let them decide.
 - **Update the engine from the skill, not from the show.** `uv run "$SKILL_DIR/scripts/agentpodcast.py" init --home <show> --update`.
 
 ## Reversal

@@ -40,6 +40,7 @@ from core import (
     load_ledger,
     load_source_map,
     parse_script,
+    record_coverage,
     record_episode,
     script_edition,
     validate_script,
@@ -629,6 +630,9 @@ def render(
 
     # The collection time anchors the next episode's window (core.last_collection).
     record_episode(home, edition, number, collected_at(edition_dir))
+    # The stories it cited are not news for the next episodes (core.apply_memory).
+    cited = {source_id: sources[source_id] for source_id in report["used"]}
+    record_coverage(home, edition, number, collected_at(edition_dir), cited, show["edition"]["memory_days"])
     return {
         "title": title,
         "number": number,

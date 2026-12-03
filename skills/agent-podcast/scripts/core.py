@@ -43,6 +43,17 @@ DEFAULT_OVERLAP_HOURS = 12.0
 DEFAULT_MAX_WINDOW_HOURS = 168.0
 FUTURE_TOLERANCE_HOURS = 2.0
 CLUSTER_THRESHOLD = 0.55
+# Memory of covered stories (state/covered.json, see `recent_coverage`).
+DEFAULT_MEMORY_DAYS = 7
+MAX_MEMORY_DAYS = 365
+DEFAULT_REPEAT_PENALTY = 0.5
+# A candidate is the same story as a covered one when their headlines pass
+# CLUSTER_THRESHOLD, or the names and figures in their headlines and summaries
+# overlap this much, with at least MEMORY_MIN_SHARED in common (see `_same_story`).
+MEMORY_THRESHOLD = 0.4
+MEMORY_MIN_SHARED = 2
+# The cool-down counts how many of the last episodes carried a story or its family.
+COOLDOWN_EPISODES = 3
 
 TTS_PROVIDERS = ("edge", "openai", "elevenlabs", "gemini", "command")
 TTS_DEFAULTS = {
@@ -94,6 +105,29 @@ FIGURE_RE = re.compile(
     r"(?P<unit>\s?%|\s?(?:percent|per\s?cent|million|billion|thousand)\b|(?:bn|m|k)\b)?",
     re.I,
 )
+SENTENCE_RE = re.compile(r"(?<=[.!?:;])\s+")
+SALIENT_WORD_RE = re.compile(r"[^\W_]+(?:[.,'’-][^\W_]+)*", re.UNICODE)
+POSSESSIVE_RE = re.compile(r"['’]")
+YEAR_RE = re.compile(r"^(?:19|20)\d\d$")
+NUMBER_RE = re.compile(r"^\d+(?:[.,']\d+)*$")
+SCALED_NUMBER_RE = re.compile(r"^(\d+(?:[.,]\d+)*)(bn|m|k)$", re.I)
+SCALE_WORDS = {"thousand": "thousand", "million": "million", "billion": "billion", "millones": "million"}
+# Capitalised words that name nothing in particular: days, months, honorifics and the
+# institutions every political story mentions. Compared without accents.
+COMMON_NAMES = {
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "january", "february", "march", "april", "may", "june", "july", "august",
+    "september", "october", "november", "december",
+    "lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo",
+    "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+    "septiembre", "setiembre", "octubre", "noviembre", "diciembre",
+    "mr", "mrs", "ms", "dr", "sr", "sra", "don", "dona",
+    "government", "gobierno", "minister", "ministers", "ministry", "ministro", "ministra",
+    "ministros", "ministerio", "council", "consejo", "cabinet", "congress", "congreso",
+    "senate", "senado", "parliament", "parlamento", "court", "tribunal", "supremo",
+    "supreme", "president", "presidente", "presidenta", "state", "estado",
+    "but", "now", "today", "here", "hoy", "pero", "tras", "segun", "aunque", "ademas",
+}
 SPEAKER_TOKEN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}$")
 # An edition names a folder in data/, output/ and cache/: a date or a plain slug,
 # never a path.
@@ -105,7 +139,7 @@ SHOW_KEYS: dict[str, set[str] | None] = {
     "show": {"title", "language", "timezone", "target_words", "style"},
     "edition": {
         "window", "window_hours", "overlap_hours", "max_window_hours", "half_life_hours",
-        "target_stories", "max_per_source",
+        "target_stories", "max_per_source", "memory_days", "repeat_penalty",
     },
     "hosts": {"name", "voice", "rate", "pitch", "brief"},
     "topics": None,
@@ -287,6 +321,16 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
     max_per_source = _as_int(edition_raw.get("max_per_source"), "edition.max_per_source", 2)
     if max_per_source < 1:
         raise ConfigError("edition.max_per_source: must be at least 1")
+    memory_days = _as_float(edition_raw.get("memory_days"), "edition.memory_days", DEFAULT_MEMORY_DAYS)
+    if not 0 <= memory_days <= MAX_MEMORY_DAYS:
+        raise ConfigError(
+            f"edition.memory_days: use 0 (no memory) to {MAX_MEMORY_DAYS} days, got {memory_days:g}"
+        )
+    repeat_penalty = _as_float(
+        edition_raw.get("repeat_penalty"), "edition.repeat_penalty", DEFAULT_REPEAT_PENALTY
+    )
+    if not 0 < repeat_penalty <= 1:
+        raise ConfigError("edition.repeat_penalty: must be greater than 0 and at most 1")
 
     hosts_raw = data.get("hosts")
     if not isinstance(hosts_raw, list) or not hosts_raw:
@@ -436,6 +480,8 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
             "half_life_hours": half_life_hours,
             "target_stories": target_stories,
             "max_per_source": max_per_source,
+            "memory_days": memory_days,
+            "repeat_penalty": repeat_penalty,
         },
         "hosts": hosts,
         "topics": topics,
@@ -1011,6 +1057,17 @@ def cluster_items(
     return sorted(clusters, key=lambda entry: entry["score"], reverse=True)
 
 
+def story_family(story: dict[str, Any], families: list[dict[str, Any]]) -> str | None:
+    """The first `scoring.families` entry whose words appear in the story, or None."""
+    text = f"{story['title']} {story.get('summary', '')}"
+    for family in families:
+        if not isinstance(family, dict) or not family.get("name"):
+            continue
+        if any(matches(text, str(word)) for word in family.get("words", [])):
+            return str(family["name"])
+    return None
+
+
 def select_stories(
     clusters: list[dict[str, Any]],
     show: dict[str, Any],
@@ -1031,14 +1088,6 @@ def select_stories(
         for family in show["scoring"].get("families", [])
         if isinstance(family, dict) and family.get("name")
     ]
-
-    def family_of(cluster: dict[str, Any]) -> str | None:
-        text = f"{cluster['title']} {cluster.get('summary', '')}"
-        for family in families:
-            if any(matches(text, str(word)) for word in family.get("words", [])):
-                return str(family["name"])
-        return None
-
     family_limits = {str(family["name"]): int(family.get("max", 1)) for family in families}
     per_source: Counter[str] = Counter()
     per_topic: Counter[str] = Counter()
@@ -1049,7 +1098,7 @@ def select_stories(
             break
         source = str(cluster.get("source_id") or cluster["source_name"])
         topic = cluster["topic"]
-        family = family_of(cluster)
+        family = story_family(cluster, families)
         if per_source[source] >= max_per_source:
             continue
         if per_topic[topic] >= int(topics.get(topic, {}).get("quota", target)):
@@ -1080,6 +1129,207 @@ def quota_hint(selected: list[dict[str, Any]], show: dict[str, Any], quota_skips
         f"{len(selected)} of {target} stories: topic quota full for {full}. "
         "Raise or remove the quota in show.yaml to fill target_stories."
     )
+
+
+# --------------------------------------------------------------------------- #
+# Memory of covered stories
+# --------------------------------------------------------------------------- #
+def _figure_key(word: str, after: str, next_word: str) -> str | None:
+    """A figure as a value, so `57bn` and `57 billion` are the same; None when too small.
+
+    `after` is the text right after the number, to see a `%`. Plain numbers below 10
+    without a unit say little (`3 people`), so they are left out, as in `extract_figures`.
+    """
+    if after.lstrip("  ").startswith("%"):
+        value = _parse_numeric(word, None)
+        return None if value is None else f"#{value:g}%"
+    match = SCALED_NUMBER_RE.match(word)
+    number, unit = (match.group(1), match.group(2)) if match else (word, None)
+    if unit is None and next_word.casefold() in SCALE_WORDS:
+        unit = SCALE_WORDS[next_word.casefold()]
+    value = _parse_numeric(number, unit)
+    if value is None or (unit is None and value < 10):
+        return None
+    return f"#{value:g}"
+
+
+def salient_tokens(text: str) -> set[str]:
+    """Names and figures: the words that tell one story from another on the same topic.
+
+    - A capitalised word in the middle of a sentence (`OpenAI`, `Musk`, `Consejo`).
+    - A capitalised word that opens a sentence, when the text never writes it in lower
+      case and it opens another sentence or appears mid-sentence too: summaries tend to
+      open with their subject (`Nvidia reports...`. `Nvidia posted...`).
+    - A word with a digit: an identifier as written (`M5`, `GPT-6`), a number as its
+      value (`57bn`, `57 billion`). Bare years and plain numbers below 10 are left out.
+
+    Days, months, generic institutions (COMMON_NAMES) and two-letter capitals (`AI`,
+    `US`) name nothing in particular and are left out. A sentence in Title Case only
+    gives its figures. Scripts without capitals give figures only.
+    """
+    found: set[str] = set()
+    openers: Counter[str] = Counter()
+    lowercase: set[str] = set()
+    capitalised: set[str] = set()
+    for sentence in SENTENCE_RE.split(text):
+        spans = list(SALIENT_WORD_RE.finditer(sentence))
+        words = [span.group(0) for span in spans]
+        title_case = len(words) >= 4 and sum(word[0].isupper() for word in words) >= 0.6 * len(words)
+        for index, word in enumerate(words):
+            if any(char.isdigit() for char in word):
+                if YEAR_RE.match(word):
+                    continue
+                if NUMBER_RE.match(word) or SCALED_NUMBER_RE.match(word):
+                    following = words[index + 1] if index + 1 < len(words) else ""
+                    after = sentence[spans[index].end() : spans[index].end() + 2]
+                    key = _figure_key(word, after, following)
+                    if key:
+                        found.add(key)
+                else:
+                    found.add(fold(word))
+                continue
+            name = POSSESSIVE_RE.split(fold(word))[0]
+            if not word[0].isupper():
+                lowercase.add(name)
+                continue
+            if title_case or len(name) < 2 or (word.isupper() and len(word) <= 2):
+                continue
+            if name in STOPWORDS or strip_accents(name) in COMMON_NAMES:
+                continue
+            if index:
+                capitalised.add(name)
+            else:
+                openers[name] += 1
+    found |= {name for name in capitalised if name not in lowercase}
+    found |= {
+        name
+        for name, count in openers.items()
+        if name not in lowercase and (count > 1 or name in capitalised) and len(name) > 2
+    }
+    return found
+
+
+def _article_tokens(title: str, summary: str) -> tuple[set[str], set[str]]:
+    """(headline tokens, names and figures of headline and summary) for `_same_story`.
+
+    A headline with fewer than three significant words (`Hermes: v1.2.3`) gives no
+    headline tokens: `tokens` would fall back to character pairs, which make two
+    releases of one project look alike.
+    """
+    words = [word for word in WORD_RE.findall(fold(title)) if len(word) > 2 and word not in STOPWORDS]
+    return (tokens(title) if len(words) >= 3 else set()), salient_tokens(f"{title}. {summary}")
+
+
+def _same_story(
+    left: list[tuple[set[str], set[str]]], right: list[tuple[set[str], set[str]]]
+) -> bool:
+    """True when an article of one story is about the same thing as one of the other.
+
+    Their headlines pass CLUSTER_THRESHOLD, as when clustering, or they share at least
+    MEMORY_MIN_SHARED names and figures and those pass MEMORY_THRESHOLD. Comparing all
+    the words of the summaries would not do: two stories on one topic share much of
+    their vocabulary ("new model", "available today"), but not their names and figures.
+    """
+    for left_title, left_names in left:
+        for right_title, right_names in right:
+            if jaccard(left_title, right_title) >= CLUSTER_THRESHOLD:
+                return True
+            shared = len(left_names & right_names)
+            if shared >= MEMORY_MIN_SHARED and jaccard(left_names, right_names) >= MEMORY_THRESHOLD:
+                return True
+    return False
+
+
+def covered_urls(history: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Canonical URL → the episodes that cited it, newest first."""
+    found: dict[str, list[dict[str, Any]]] = {}
+    for episode in history:  # newest first
+        for story in episode["stories"]:
+            for article in story.get("articles") or []:
+                url = canonical_url(str(article.get("url") or ""))
+                previous = found.setdefault(url, []) if url else []
+                if url and episode["edition"] not in [entry["edition"] for entry in previous]:
+                    previous.append({"edition": episode["edition"], "number": episode["number"]})
+    return found
+
+
+def drop_covered(
+    items: list[dict[str, Any]], history: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split items into (kept, already covered): an article an episode cited is not news again."""
+    urls = covered_urls(history)
+    kept: list[dict[str, Any]] = []
+    dropped: list[dict[str, Any]] = []
+    for item in items:
+        previous = urls.get(item["url"])
+        if previous is None:
+            kept.append(item)
+        else:
+            dropped.append({**item, "covered_in": previous})
+    return kept, dropped
+
+
+def apply_memory(
+    clusters: list[dict[str, Any]], history: list[dict[str, Any]], show: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Mark stories already covered and cool down the ones that keep coming back.
+
+    `history` holds the episodes within `memory_days`, newest first (`recent_coverage`).
+    A cluster is the same story as a covered one when their articles read alike (see
+    `_same_story`). For each of the last COOLDOWN_EPISODES episodes that carried the
+    same story or a story of the same `scoring.families` entry, the score is multiplied
+    by `repeat_penalty`: a recurring story or theme has to beat fresh ones to get in.
+    """
+    if not history:
+        return clusters
+    penalty = float(show["edition"].get("repeat_penalty", DEFAULT_REPEAT_PENALTY))
+    families = show["scoring"].get("families", [])
+    covered = [
+        (
+            episode,
+            [
+                [
+                    _article_tokens(str(article.get("title") or ""), str(article.get("summary") or ""))
+                    for article in story.get("articles") or []
+                ]
+                for story in episode["stories"]
+            ],
+            {story.get("family") for story in episode["stories"] if story.get("family")},
+        )
+        for episode in history
+    ]
+    for cluster in clusters:
+        members = cluster.get("items") or [cluster]
+        # A release headline is mostly the project name: two releases of one project
+        # would read as the same story, so releases are only matched by link.
+        articles = (
+            []
+            if all(item.get("kind") == "github" for item in members)
+            else [_article_tokens(item["title"], item.get("summary", "")) for item in members]
+        )
+        family = story_family(cluster, families)
+        previous: list[dict[str, Any]] = []
+        reasons: list[str] = []
+        repeats = 0
+        for index, (episode, stories, episode_families) in enumerate(covered):
+            same = any(_same_story(articles, story) for story in stories)
+            if same:
+                previous.append({"edition": episode["edition"], "number": episode["number"]})
+            if index >= COOLDOWN_EPISODES:
+                continue
+            if same:
+                repeats += 1
+                reasons.append(f"story in #{episode['number']}")
+            elif family is not None and family in episode_families:
+                repeats += 1
+                reasons.append(f"family {family} in #{episode['number']}")
+        if previous:
+            cluster["covered_in"] = previous
+        if repeats:
+            factor = penalty**repeats
+            cluster["cooldown"] = {"factor": round(factor, 4), "reasons": reasons}
+            cluster["score"] = round(cluster["score"] * factor, 4)
+    return sorted(clusters, key=lambda entry: entry["score"], reverse=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -1165,6 +1415,8 @@ def render_brief(
     ]
     for index, story in enumerate(selected, 1):
         title = str(story["title"]).replace("|", "·")
+        if story.get("covered_in"):
+            title += f" (covered in #{story['covered_in'][0]['number']})"
         lines.append(
             f"| {index} | {story['topic']} | {_fmt_age(story.get('age_hours'))} | {title} | "
             f"{story['source_name']} |"
@@ -1179,6 +1431,12 @@ def render_brief(
         ]
         if story.get("interests_matched"):
             lines.append(f"- Keywords: {', '.join(story['interests_matched'])}")
+        if story.get("covered_in"):
+            last = story["covered_in"][0]
+            lines.append(
+                f"- Already covered in episode #{last['number']} ({last['edition']}): "
+                "tell only what is new since then, briefly, or drop it if nothing is."
+            )
         lines += ["", story.get("summary") or "(no summary in the feed; open the link if it matters)", ""]
         others = other_coverage(story)
         if others:
@@ -1644,3 +1902,175 @@ def episode_number(edition: str, ledger: dict[str, int]) -> int:
     if edition in ledger:
         return ledger[edition]
     return max(ledger.values(), default=0) + 1
+
+
+# state/covered.json remembers the stories each rendered episode cited, so the next
+# ones do not repeat them (`drop_covered`, `apply_memory`):
+#   {"version": 1, "editions": {"2026-12-02": {
+#       "number": 12, "collected_at": "<ISO>", "rendered_at": "<ISO>",
+#       "stories": [{"id": 3, "title": "...", "url": "...", "topic": "ai", "family": null,
+#                    "articles": [{"url": "...", "title": "...", "summary": "..."}]}]}}}
+# Episodes older than `edition.memory_days` are pruned when `render` writes it.
+COVERAGE_VERSION = 1
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _clean_coverage(record: Any) -> dict[str, Any] | None:
+    """One edition of covered.json as the engine expects it, or None if unusable.
+
+    The file is state the engine writes, but a hand edit or an older format must not
+    stop every `collect`: wrong types are dropped instead of trusted.
+    """
+    if not isinstance(record, dict):
+        return None
+    number = record.get("number")
+    if isinstance(number, str) and number.isdigit():
+        number = int(number)
+    when = _coverage_time(record)
+    if isinstance(number, bool) or not isinstance(number, int) or when is None:
+        return None
+    stories = []
+    for story in record.get("stories") if isinstance(record.get("stories"), list) else []:
+        if not isinstance(story, dict):
+            continue
+        articles = [
+            {key: _text(article.get(key)) for key in ("url", "title", "summary", "source_id", "source_name", "kind")}
+            for article in (story.get("articles") if isinstance(story.get("articles"), list) else [])
+            if isinstance(article, dict)
+        ]
+        if not articles and (_text(story.get("url")) or _text(story.get("title"))):
+            articles = [{"url": _text(story.get("url")), "title": _text(story.get("title")), "summary": ""}]
+        stories.append(
+            {
+                **story,
+                "title": _text(story.get("title")),
+                "url": _text(story.get("url")),
+                "topic": _text(story.get("topic")) or None,
+                "family": _text(story.get("family")) or None,
+                "articles": articles,
+            }
+        )
+    return {**record, "number": number, "when": when, "stories": stories}
+
+
+def load_coverage(home: Path) -> dict[str, dict[str, Any]]:
+    """Edition → what its episode covered, each with its time as `when`.
+
+    Empty when there is no readable file; unusable editions are left out.
+    """
+    path = home / STATE_DIR / "covered.json"
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    editions = data.get("editions") if isinstance(data, dict) else None
+    if not isinstance(editions, dict):
+        return {}
+    clean = {str(key): _clean_coverage(value) for key, value in editions.items()}
+    return {key: value for key, value in clean.items() if value is not None}
+
+
+def _coverage_time(record: dict[str, Any]) -> datetime | None:
+    for key in ("collected_at", "rendered_at"):
+        try:
+            return datetime.fromisoformat(str(record[key])).astimezone(timezone.utc)
+        except (KeyError, TypeError, ValueError):
+            continue
+    return None
+
+
+def _remembered(
+    coverage: dict[str, dict[str, Any]], now: datetime, memory_days: float
+) -> dict[str, dict[str, Any]]:
+    """The editions within `memory_days` of `now`, and always the most recent one.
+
+    Keeping the last episode whatever its age means a weekly show with `memory_days: 7`
+    does not forget it when the next run starts a few minutes late.
+    """
+    if memory_days <= 0 or not coverage:
+        return {}
+    newest = max(coverage, key=lambda key: (coverage[key]["when"], key))
+    limit = timedelta(days=memory_days)
+    return {
+        key: record
+        for key, record in coverage.items()
+        if key == newest or now - record["when"] <= limit
+    }
+
+
+def recent_coverage(
+    home: Path, now: datetime, memory_days: float, exclude: str | None = None
+) -> list[dict[str, Any]]:
+    """Covered episodes to remember when collecting (see `_remembered`), newest first.
+
+    `exclude` leaves out the edition being collected again.
+    """
+    coverage = {key: record for key, record in load_coverage(home).items() if key != exclude}
+    history = [
+        {"edition": edition, "number": record["number"], "when": record["when"], "stories": record["stories"]}
+        for edition, record in _remembered(coverage, now, memory_days).items()
+    ]
+    return sorted(history, key=lambda episode: (episode["when"], episode["edition"]), reverse=True)
+
+
+def record_coverage(
+    home: Path,
+    edition: str,
+    number: int,
+    collected_at: str | None,
+    stories: dict[int, dict[str, Any]],
+    memory_days: float,
+) -> None:
+    """Called by `render`: remember the stories the episode cited, and forget old episodes.
+
+    `stories` maps the cited source ids to their entries in selected.json. Rendering an
+    edition again replaces its record. With `memory_days: 0` the file is left as it is.
+    """
+    if memory_days <= 0:
+        return
+    now = datetime.now(timezone.utc)
+    coverage = {key: record for key, record in load_coverage(home).items() if key != edition}
+    coverage[edition] = {
+        "number": int(number),
+        "collected_at": collected_at,
+        "rendered_at": iso(now),
+        "stories": [
+            {
+                "id": source_id,
+                "title": story.get("title", ""),
+                "url": story.get("url", ""),
+                "topic": story.get("topic"),
+                "family": story.get("family"),
+                "source_name": story.get("source_name", ""),
+                # Earlier episodes that already carried it: a repeat the score let through.
+                "covered_in": [entry.get("number") for entry in story.get("covered_in") or []],
+                "articles": [
+                    {
+                        key: item.get(key, "")
+                        for key in ("url", "title", "summary", "source_id", "source_name", "kind")
+                    }
+                    for item in story.get("items") or [story]
+                ],
+            }
+            for source_id, story in sorted(stories.items())
+        ],
+    }
+    coverage[edition]["when"] = _coverage_time(coverage[edition])
+    kept = _remembered(coverage, now, memory_days)
+    path = home / STATE_DIR / "covered.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    editions = {
+        key: {name: value for name, value in record.items() if name != "when"}
+        for key, record in sorted(kept.items())
+    }
+    temp.write_text(
+        json.dumps({"version": COVERAGE_VERSION, "editions": editions}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    temp.replace(path)
