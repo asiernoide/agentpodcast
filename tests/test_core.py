@@ -1103,3 +1103,35 @@ def test_skill_version_matches_the_engine():
         encoding="utf-8"
     )
     assert f"\nversion: {core.VERSION}\n" in skill
+
+
+def test_google_news_publisher_suffix_stripped_from_headline():
+    rss = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel><title>Google News</title>
+      <item>
+        <title>La inflación baja al 2,8% en noviembre - Europa Press</title>
+        <link>https://example.com/news/1</link>
+        <description>El IPC se modera.</description>
+        <pubDate>Thu, 03 Dec 2026 10:00:00 GMT</pubDate>
+        <source url="https://www.europapress.es">Europa Press</source>
+      </item>
+      <item>
+        <title>El paro registrado sube en 20.000 personas - Europa Press</title>
+        <link>https://example.com/news/2</link>
+        <description>El desempleo crece.</description>
+        <pubDate>Thu, 03 Dec 2026 11:00:00 GMT</pubDate>
+        <source url="https://www.europapress.es">Europa Press</source>
+      </item>
+    </channel></rss>""".encode("utf-8")
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    source = {"id": "gnews", "name": "Google News", "url": "https://news.google.com/rss", "topic": "news"}
+    items = core.parse_feed(rss, source, now, window_hours=24)
+    assert [it["title"] for it in items] == [
+        "La inflación baja al 2,8% en noviembre",
+        "El paro registrado sube en 20.000 personas",
+    ]
+    assert not core._same_story(
+        [core._article_tokens(items[0]["title"], items[0]["summary"])],
+        [core._article_tokens(items[1]["title"], items[1]["summary"])],
+    )
