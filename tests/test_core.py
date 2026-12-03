@@ -747,19 +747,27 @@ def same_story(left, right):
 
 def test_salient_tokens_are_names_and_figures():
     assert core.salient_tokens("Shares of Nvidia rose 4.5% in 2026, Jensen Huang's company said.") == {
-        "nvidia", "4.5", "jensen", "huang"
+        "nvidia", "#4.5%", "jensen", "huang"
     }
     # A Title Case headline only gives its figures.
     assert core.salient_tokens("Apple Unveils The New M5 Chip Today") == {"m5"}
+    # Figures are compared by value; days, generic institutions and two-letter capitals
+    # name nothing in particular.
+    assert core.salient_tokens("Revenue hit $57bn. It said on Tuesday the US and the AI unit grew.") == {"#5.7e+10"}
+    assert "#5.7e+10" in core.salient_tokens("Revenue was 57 billion dollars.")
+    assert core.salient_tokens("El Consejo de Ministros lo aprobó el martes.") == set()
+    # A subject that opens two sentences counts; a one-off opener does not.
+    assert core.salient_tokens("Nvidia beats forecasts. Nvidia said demand grew.") == {"nvidia"}
+    assert core.salient_tokens("Shares fell. Analysts were surprised.") == set()
 
 
 def test_a_rewritten_headline_is_the_same_story():
     assert same_story(APPLE, APPLE_AGAIN)
     assert same_story(
-        ("El Gobierno aprueba la subida del salario mínimo",
-         "El Consejo de Ministros aprueba una subida del salario mínimo del 4,4% para 2026."),
-        ("El SMI subirá un 4,4% en 2026 tras el visto bueno del Consejo de Ministros",
-         "El salario mínimo quedará en 1.221 euros al mes."),
+        ("Nvidia reports record $57bn revenue",
+         "Nvidia posted quarterly revenue of $57bn, driven by demand from Microsoft and Meta."),
+        ("Nvidia beats expectations as data centers boom",
+         "Nvidia's revenue hit $57 billion in the quarter, with Microsoft and Meta among the buyers."),
     )
 
 
@@ -772,13 +780,34 @@ def test_stories_on_the_same_topic_are_not_the_same_story():
          "Google's new Gemini 4 model supports a longer context window and is available in the Gemini app today."),
     )
     assert not same_story(APPLE, ("Apple releases iOS 26.2", "The update brings live translation to AirPods."))
+    # Days and country codes are not names.
+    assert not same_story(
+        ("Meta cuts 600 jobs in its AI unit", "Meta said on Tuesday it would cut 600 jobs in the US."),
+        ("Amazon launches an AI shopping agent", "Amazon said on Tuesday the agent is live in the US."),
+    )
+    # Every cabinet decision mentions the cabinet.
+    assert not same_story(
+        ("El Gobierno aprueba el decreto de vivienda",
+         "El Consejo de Ministros ha aprobado este martes el decreto de vivienda."),
+        ("El Gobierno aprueba la reforma fiscal", "El Consejo de Ministros ha aprobado este martes la reforma fiscal."),
+    )
+    # Short headlines are not compared by character pairs.
+    assert not same_story(("Hermes: v1.2.3", ""), ("Hermes: v1.2.4", ""))
+
+
+def test_a_new_release_of_a_covered_project_is_not_cooled_down():
+    history = [episode(1, [covered_story("Hermes: v1.2.3", "Bug fixes for Hermes and the Gateway.")])]
+    release = cluster_of("Hermes: v1.2.4", "Bug fixes for Hermes and the Gateway.")
+    release["items"][0]["kind"] = "github"
+    core.apply_memory([release], history, make_show())
+    assert "cooldown" not in release and "covered_in" not in release
 
 
 def test_an_article_already_cited_is_dropped():
     history = [episode(1, [covered_story("Old story", url="https://e.com/a?utm_source=x")])]
     kept, dropped = core.drop_covered([{**item("Old story"), "url": "https://e.com/a"}, item("New")], history)
     assert [entry["title"] for entry in kept] == ["New"]
-    assert dropped[0]["covered_in"] == {"edition": "ed-1", "number": 1}
+    assert dropped[0]["covered_in"] == [{"edition": "ed-1", "number": 1}]
 
 
 def test_a_covered_story_under_a_new_headline_is_cooled_down_and_marked():
@@ -831,11 +860,54 @@ def test_coverage_is_recorded_replaced_and_pruned(home):
     assert core.recent_coverage(home, now, 0) == []
 
 
+def test_the_last_episode_is_remembered_whatever_its_age(home):
+    now = datetime.now(timezone.utc)
+    story = {"title": "A story", "url": "https://e.com/a", "items": []}
+    core.record_coverage(home, "first", 1, core.iso(now - timedelta(days=30)), {1: story}, 60)
+    core.record_coverage(home, "weekly", 2, core.iso(now - timedelta(days=7, minutes=10)), {1: story}, 7)
+    # A weekly show collecting a few minutes late still remembers its last episode.
+    assert [entry["edition"] for entry in core.recent_coverage(home, now, 7)] == ["weekly"]
+    assert list(core.load_coverage(home)) == ["weekly"]
+
+
+def test_a_damaged_coverage_file_does_not_stop_collect(home):
+    now = datetime.now(timezone.utc)
+    stamp = core.iso(now - timedelta(days=1))
+    (home / "state" / "covered.json").write_text(json.dumps({"editions": {
+        "bad-number": {"number": "x", "collected_at": stamp, "stories": []},
+        "bad-time": {"number": 1, "collected_at": "yesterday"},
+        "bad-parts": {"number": 2, "collected_at": stamp, "stories": [
+            "text", {"title": "Kept", "url": "https://e.com/k", "family": ["x"], "articles": "abc"},
+            {"title": "Also", "articles": ["https://e.com/z", {"url": "https://e.com/a", "title": 5}]},
+        ]},
+        "not-a-record": [],
+    }}), encoding="utf-8")
+    history = core.recent_coverage(home, now, 7)
+    assert [entry["edition"] for entry in history] == ["bad-parts"]
+    kept, also = history[0]["stories"]
+    assert kept["family"] is None
+    assert kept["articles"] == [{"url": "https://e.com/k", "title": "Kept", "summary": ""}]
+    assert also["articles"][0]["url"] == "https://e.com/a" and also["articles"][0]["title"] == ""
+    assert core.drop_covered([{**item("K"), "url": "https://e.com/k"}], history)[1]
+    core.apply_memory([cluster_of("Something else")], history, make_show())
+    core.record_coverage(home, "next", 3, core.iso(now), {}, 7)
+    assert sorted(core.load_coverage(home)) == ["bad-parts", "next"]
+
+
+def test_memory_days_zero_leaves_the_file_alone(home):
+    path = home / "state" / "covered.json"
+    core.record_coverage(home, "one", 1, core.iso(datetime.now(timezone.utc)), {}, 7)
+    before = path.read_text(encoding="utf-8")
+    core.record_coverage(home, "two", 2, core.iso(datetime.now(timezone.utc)), {}, 0)
+    assert path.read_text(encoding="utf-8") == before
+
+
 def test_memory_settings_are_validated():
     assert make_show()["edition"]["memory_days"] == 7
     assert make_show()["edition"]["repeat_penalty"] == 0.5
-    with pytest.raises(core.ConfigError, match="memory_days"):
-        make_show(edition={"memory_days": -1})
+    for bad in (-1, 400, float("inf"), float("nan")):
+        with pytest.raises(core.ConfigError, match="memory_days"):
+            make_show(edition={"memory_days": bad})
     for bad in (0, 1.5):
         with pytest.raises(core.ConfigError, match="repeat_penalty"):
             make_show(edition={"repeat_penalty": bad})
@@ -853,10 +925,23 @@ def test_collect_does_not_reselect_a_story_cited_in_the_last_episode(home, capsy
     assert agentpodcast.main(args) == 0
     payload = json.loads((home / "data" / "2026-11-26" / "candidates.json").read_text(encoding="utf-8"))
     assert [story["title"] for story in payload["selected"]] == ["New story"]
-    assert payload["covered"][0]["covered_in"]["number"] == 1
+    assert payload["covered"][0]["covered_in"][0]["number"] == 1
+    assert payload["stats"]["items"] == 2
     out = capsys.readouterr().out
     assert "Already covered (1)" in out
     assert "#1 Covered story" in out
+
+
+def test_collecting_a_rendered_edition_again_ignores_its_own_memory(home, monkeypatch):
+    stamp = core.iso(datetime.now(timezone.utc) - timedelta(hours=1))
+    cited = {"title": "Own story", "url": "https://e.com/own", "items": []}
+    core.record_episode(home, "2026-11-25", 1, stamp)
+    core.record_coverage(home, "2026-11-25", 1, stamp, {1: cited}, 7)
+    monkeypatch.setattr(agentpodcast, "fetch", lambda url: rss([("Own story", "https://e.com/own", 2, "x")]))
+    args = ["collect", "--home", str(home), "--date", "2026-11-25", "--force", "--quiet"]
+    assert agentpodcast.main(args) == 0
+    payload = json.loads((home / "data" / "2026-11-25" / "selected.json").read_text(encoding="utf-8"))
+    assert [story["title"] for story in payload["selected"]] == ["Own story"]
 
 
 # --------------------------------------------------------------------------- #
@@ -973,6 +1058,23 @@ def test_render_builds_an_mp3(tmp_path):
     covered = core.load_coverage(home)["2026-11-25"]
     assert covered["number"] == 1
     assert [story["url"] for story in covered["stories"]] == ["https://example.com/story"]
+
+
+@needs_ffmpeg()
+def test_render_remembers_only_the_cited_stories(home):
+    edition = home / "data" / "2026-11-25"
+    stories = [
+        {"title": f"Story {n}", "summary": "S.", "url": f"https://e.com/{n}", "source_name": "Example",
+         "topic": "news", "sources": ["Example"]}
+        for n in (1, 2)
+    ]
+    (edition / "selected.json").write_text(json.dumps({"selected": stories}), encoding="utf-8")
+    script_path = edition / "script.md"
+    script_path.write_text(script("## 01 · Two\nANA: One.\nBO: Two.\n[Sources: 2]\n"), encoding="utf-8")
+    audio.render(home, core.load_show(home), script_path)
+    covered = core.load_coverage(home)["2026-11-25"]["stories"]
+    assert [(story["id"], story["url"]) for story in covered] == [(2, "https://e.com/2")]
+    assert covered[0]["articles"][0]["source_name"] == "Example"
 
 
 @needs_ffmpeg()

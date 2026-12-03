@@ -415,6 +415,7 @@ def command_collect(args: argparse.Namespace) -> int:
     items = [item for item in items if not item.get("vetoed")]
     # What the last episodes cited: the same article is dropped, the same story or
     # family cooled down (core.apply_memory).
+    usable = len(items)
     history = recent_coverage(home, now, show["edition"]["memory_days"], exclude=edition)
     items, covered = drop_covered(items, history)
     clusters = apply_memory(cluster_items(items, show), history, show)
@@ -430,7 +431,7 @@ def command_collect(args: argparse.Namespace) -> int:
         "stats": {
             "feeds": len(sources),
             "projects": len(projects),
-            "items": len(items),
+            "items": usable,
             "vetoed": len(vetoed),
             "covered": len(covered),
             "errors": len(errors),
@@ -459,7 +460,7 @@ def command_collect(args: argparse.Namespace) -> int:
         return 0
 
     say(
-        f"\nEdition {edition} · {hours:g} h window · {len(items)} items from "
+        f"\nEdition {edition} · {hours:g} h window · {usable} items from "
         f"{len(sources)} feed(s) and {len(projects)} project(s)"
     )
     say(f"Window: {window['reason']}")
@@ -492,7 +493,7 @@ def command_collect(args: argparse.Namespace) -> int:
         if covered:
             say(f"\nAlready covered ({len(covered)}), the same article as an earlier episode:\n")
             for item in covered[:30]:
-                say(f"  - #{item['covered_in']['number']} {item['title'][:80]}")
+                say(f"  - #{item['covered_in'][0]['number']} {item['title'][:80]}")
     say(f"\nSaved to {out_dir}/")
     return 0
 

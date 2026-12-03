@@ -8,10 +8,11 @@ flowchart LR
     window --> filter
     feeds["Every enabled feed<br/>and GitHub project"] --> filter["Filters<br/>window · exclude<br/>url_exclude · vetoes"]
     filter --> score["Score each item"]
-    covered["Recent episodes<br/>state/covered.json"] --> memory
-    score --> cluster["Cluster similar<br/>headlines"]
-    cluster --> memory["Drop and cool down<br/>covered stories"]
-    memory --> select["Select, best first<br/>within the limits"]
+    covered["Recent episodes<br/>state/covered.json"] --> drop & cool
+    score --> drop["Drop articles<br/>already cited"]
+    drop --> cluster["Cluster similar<br/>headlines"]
+    cluster --> cool["Cool down stories<br/>already covered"]
+    cool --> select["Select, best first<br/>within the limits"]
     select --> out["selected.json"]
 ```
 
@@ -106,9 +107,12 @@ Selection stops at `edition.target_stories`. Topic weight is already part of the
 
 The overlap, and an ongoing story that gets a new article every day (a trial, a product cycle, an election), would bring back what the last episode already said. So the engine remembers what each episode cited.
 
-- **What is remembered.** `render` writes `state/covered.json`: for each story the script cites, its headline, topic, family, and every article clustered into it (link, headline and summary). Stories the brief offered but the script did not cite are not remembered. Episodes older than `edition.memory_days` (7) are forgotten.
+- **What is remembered.** `render` writes `state/covered.json`: for each story the script cites, its headline, topic, family, source, the earlier episodes that already carried it, and every article clustered into it (link, headline, summary and source). Stories the brief offered but the script did not cite are not remembered. Episodes older than `edition.memory_days` (7) are forgotten, except the last one: a weekly show whose next run starts a few minutes late still remembers it. With `memory_days: 0` nothing is read or written, and the file is left as it was.
 - **The same article is dropped.** Before clustering, `collect` drops any item whose link (after removing tracking parameters) an episode cited in the last `memory_days`.
-- **The same story is cooled down.** A story under a new link is the same story when a headline passes the clustering threshold, or when the names and figures in its headline and summary (capitalised words that do not open a sentence, and words with a digit) overlap those of a covered article by at least 40%, with at least two in common. Comparing every word of the summaries would not work: two stories on one topic share much of their vocabulary ("new model", "available today"), but not their names and figures. In languages without capitals, only figures count.
+- **The same story is cooled down.** A story under a new link is the same story when a headline with at least three significant words passes the clustering threshold, or when the names and figures in its headline and summary overlap those of a covered article by at least 40%, with at least two in common. Comparing every word of the summaries would not work: two stories on one topic share much of their vocabulary ("new model", "available today"), but not their names and figures.
+  - **Names** are capitalised words in the middle of a sentence, and a word that opens a sentence when it also opens another one or appears mid-sentence, and is never written in lower case (summaries tend to open with their subject). Days, months, honorifics, generic institutions (government, council, court, president...) and two-letter capitals (`AI`, `US`) do not count. A Title Case headline gives only its figures, and so do languages without capitals.
+  - **Figures** are compared by value, so `$57bn` and `57 billion` match; identifiers such as `M5` or `GPT-6` as written. Bare years and plain numbers below 10 do not count.
+  - **GitHub releases** are only matched by link: the next release of a project reads like the last one, but it is news.
 - **Cool-down.** For each of the last 3 episodes that carried the same story, or a story of the same `scoring.families` entry, the score is multiplied by `edition.repeat_penalty` (0.5): a recurring story or theme has to beat fresh ones to get in. An episode counts once, even if it carried both.
 - **Visible.** A covered story that still gets in is marked in `brief.md` with the episode that covered it, so the writer tells only what is new or drops it. `collect` prints why a story was cooled down, and `--show-all` also lists the articles dropped as already covered. `candidates.json` keeps both.
 
