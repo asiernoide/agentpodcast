@@ -44,9 +44,11 @@ from core import (
     VERSION,
     ConfigError,
     ScriptError,
+    apply_memory,
     check_edition,
     cluster_items,
     collection_window,
+    drop_covered,
     iso,
     last_collection,
     load_ledger,
@@ -60,6 +62,7 @@ from core import (
     score_item,
     script_edition,
     quota_hint,
+    recent_coverage,
     select_stories,
     split_frontmatter,
     unknown_keys,
@@ -340,6 +343,12 @@ def edition_window(
     return window
 
 
+def memory_note(story: dict[str, Any]) -> str:
+    """Why a story's score was cooled down, for `collect`."""
+    cooldown = story["cooldown"]
+    return f"cooling down x{cooldown['factor']:g}: {', '.join(cooldown['reasons'])}"
+
+
 def command_collect(args: argparse.Namespace) -> int:
     home = resolve_home(args.home)
     show = load_show(home)
@@ -404,7 +413,11 @@ def command_collect(args: argparse.Namespace) -> int:
         score_item(item, show, now)
     vetoed = [item for item in items if item.get("vetoed")]
     items = [item for item in items if not item.get("vetoed")]
-    clusters = cluster_items(items, show)
+    # What the last episodes cited: the same article is dropped, the same story or
+    # family cooled down (core.apply_memory).
+    history = recent_coverage(home, now, show["edition"]["memory_days"], exclude=edition)
+    items, covered = drop_covered(items, history)
+    clusters = apply_memory(cluster_items(items, show), history, show)
     quota_skips: Counter[str] = Counter()
     selected = select_stories(clusters, show, quota_skips)
     hint = quota_hint(selected, show, quota_skips)
@@ -419,9 +432,13 @@ def command_collect(args: argparse.Namespace) -> int:
             "projects": len(projects),
             "items": len(items),
             "vetoed": len(vetoed),
+            "covered": len(covered),
             "errors": len(errors),
         },
         "errors": errors,
+        "covered": [
+            {key: item[key] for key in ("title", "url", "source_name", "covered_in")} for item in covered
+        ],
         "clusters": clusters,
         "selected": selected,
     }
@@ -452,6 +469,8 @@ def command_collect(args: argparse.Namespace) -> int:
         say(f"Sources down: {', '.join(error['id'] for error in errors)}")
     if vetoed:
         say(f"Vetoed: {len(vetoed)}")
+    if covered:
+        say(f"Already covered: {len(covered)}")
     if hint:
         warn(hint)
     say(f"\nSelection ({len(selected)} stories):\n")
@@ -460,12 +479,20 @@ def command_collect(args: argparse.Namespace) -> int:
         extra = f" (+{len(story['sources']) - 1})" if len(story["sources"]) > 1 else ""
         say(f"{index:2}. [{story['score']:6.3f}] {story['topic']:<12} {age}  {story['title'][:76]}{extra}")
         say(f"     {story['source_name']} · {story['url']}")
+        if story.get("cooldown"):
+            say(f"     {memory_note(story)}")
     if args.show_all:
         chosen = {story["url"] for story in selected}
         rest = [cluster for cluster in clusters if cluster["url"] not in chosen]
         say(f"\nDropped ({len(rest)}):\n")
         for cluster in rest[:30]:
             say(f"  - [{cluster['score']:6.3f}] {cluster['topic']:<12} {cluster['title'][:80]}")
+            if cluster.get("cooldown"):
+                say(f"      {memory_note(cluster)}")
+        if covered:
+            say(f"\nAlready covered ({len(covered)}), the same article as an earlier episode:\n")
+            for item in covered[:30]:
+                say(f"  - #{item['covered_in']['number']} {item['title'][:80]}")
     say(f"\nSaved to {out_dir}/")
     return 0
 

@@ -38,6 +38,12 @@ edition:
   target_stories: 8
   # No single feed can take more than this many slots.
   max_per_source: 2
+  # Stories an episode cited are remembered this many days: the same article is
+  # not selected again (0 turns the memory off).
+  memory_days: 7
+  # Score multiplier for each of the last 3 episodes that already carried the same
+  # story, or a story of the same family (1 turns this off).
+  repeat_penalty: 0.5
 
 hosts:
   - name: Host

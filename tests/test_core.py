@@ -716,6 +716,150 @@ def test_last_collection_uses_rendered_episodes_only(home):
 
 
 # --------------------------------------------------------------------------- #
+# Memory of covered stories
+# --------------------------------------------------------------------------- #
+APPLE = ("Apple unveils M5 chip", "Apple says the M5 chip brings faster graphics to the new MacBook Pro.")
+APPLE_AGAIN = (
+    "Apple's M5 chip arrives with faster GPU",
+    "The new M5 processor powers the MacBook Pro and iPad Pro with a faster GPU.",
+)
+
+
+def covered_story(title, summary="", url=None, family=None):
+    url = url or f"https://old.example/{abs(hash(title))}"
+    return {"title": title, "url": url, "topic": "news", "family": family,
+            "articles": [{"url": url, "title": title, "summary": summary}]}
+
+
+def episode(number, stories, days_ago=1.0):
+    when = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    return {"edition": f"ed-{number}", "number": number, "when": when, "stories": stories}
+
+
+def cluster_of(title, summary="", source="s1", score=1.0):
+    story = {**item(title, source=source, summary=summary), "score": score}
+    return {**story, "sources": [story["source_name"]], "items": [story]}
+
+
+def same_story(left, right):
+    return core._same_story([core._article_tokens(*left)], [core._article_tokens(*right)])
+
+
+def test_salient_tokens_are_names_and_figures():
+    assert core.salient_tokens("Shares of Nvidia rose 4.5% in 2026, Jensen Huang's company said.") == {
+        "nvidia", "4.5", "jensen", "huang"
+    }
+    # A Title Case headline only gives its figures.
+    assert core.salient_tokens("Apple Unveils The New M5 Chip Today") == {"m5"}
+
+
+def test_a_rewritten_headline_is_the_same_story():
+    assert same_story(APPLE, APPLE_AGAIN)
+    assert same_story(
+        ("El Gobierno aprueba la subida del salario mínimo",
+         "El Consejo de Ministros aprueba una subida del salario mínimo del 4,4% para 2026."),
+        ("El SMI subirá un 4,4% en 2026 tras el visto bueno del Consejo de Ministros",
+         "El salario mínimo quedará en 1.221 euros al mes."),
+    )
+
+
+def test_stories_on_the_same_topic_are_not_the_same_story():
+    # Their summaries share most words, but not their names and figures.
+    assert not same_story(
+        ("OpenAI releases GPT-6 with longer context",
+         "OpenAI's new model GPT-6 supports a longer context window and is available in ChatGPT today."),
+        ("Google launches Gemini 4 with longer context window",
+         "Google's new Gemini 4 model supports a longer context window and is available in the Gemini app today."),
+    )
+    assert not same_story(APPLE, ("Apple releases iOS 26.2", "The update brings live translation to AirPods."))
+
+
+def test_an_article_already_cited_is_dropped():
+    history = [episode(1, [covered_story("Old story", url="https://e.com/a?utm_source=x")])]
+    kept, dropped = core.drop_covered([{**item("Old story"), "url": "https://e.com/a"}, item("New")], history)
+    assert [entry["title"] for entry in kept] == ["New"]
+    assert dropped[0]["covered_in"] == {"edition": "ed-1", "number": 1}
+
+
+def test_a_covered_story_under_a_new_headline_is_cooled_down_and_marked():
+    show = make_show()
+    history = [episode(1, [covered_story(*APPLE)])]
+    clusters = core.apply_memory(
+        [cluster_of(*APPLE_AGAIN, score=1.0), cluster_of("Fresh story", source="s2", score=0.8)], history, show
+    )
+    assert [cluster["title"] for cluster in clusters] == ["Fresh story", APPLE_AGAIN[0]]
+    again = clusters[1]
+    assert again["score"] == 0.5
+    assert again["covered_in"] == [{"edition": "ed-1", "number": 1}]
+    assert again["cooldown"]["reasons"] == ["story in #1"]
+    brief = core.render_brief(show, "ed-2", [again])
+    assert "(covered in #1)" in brief
+    assert "Already covered in episode #1 (ed-1)" in brief
+
+
+def test_a_family_in_each_of_the_last_episodes_scores_lower():
+    show = make_show(scoring={"families": [{"name": "apple", "words": ["Apple"], "max": 1}]})
+    history = [
+        episode(number, [covered_story(f"Apple story {number}", family="apple")], days_ago=4 - number)
+        for number in (3, 2, 1)
+    ]
+    # A fourth, older episode is outside the cool-down.
+    history.append(episode(0, [covered_story("Apple story 0", family="apple")], days_ago=5))
+    family = cluster_of("Apple opens a store in Lagos", source="s1")
+    fresh = cluster_of("Ferry service resumes in Lagos", source="s2")
+    clusters = core.apply_memory([family, fresh], history, show)
+    assert family["cooldown"]["factor"] == 0.125
+    assert family["cooldown"]["reasons"] == ["family apple in #3", "family apple in #2", "family apple in #1"]
+    assert "covered_in" not in family
+    assert clusters[0] is fresh and "cooldown" not in fresh
+
+
+def test_coverage_is_recorded_replaced_and_pruned(home):
+    now = datetime.now(timezone.utc)
+    story = {"title": "A story", "url": "https://e.com/a", "topic": "news", "family": None,
+             "items": [{"title": "A story", "url": "https://e.com/a", "summary": "S."}]}
+    core.record_coverage(home, "old", 1, core.iso(now - timedelta(days=9)), {1: story}, 30)
+    core.record_coverage(home, "new", 2, core.iso(now - timedelta(days=1)), {1: story}, 7)
+    core.record_coverage(home, "new", 2, core.iso(now - timedelta(days=1)), {3: story}, 7)
+    coverage = core.load_coverage(home)
+    assert list(coverage) == ["new"]  # `old` is past memory_days
+    assert [entry["id"] for entry in coverage["new"]["stories"]] == [3]
+    assert coverage["new"]["stories"][0]["articles"][0]["url"] == "https://e.com/a"
+    history = core.recent_coverage(home, now, 7)
+    assert [entry["edition"] for entry in history] == ["new"]
+    assert core.recent_coverage(home, now, 7, exclude="new") == []
+    assert core.recent_coverage(home, now, 0) == []
+
+
+def test_memory_settings_are_validated():
+    assert make_show()["edition"]["memory_days"] == 7
+    assert make_show()["edition"]["repeat_penalty"] == 0.5
+    with pytest.raises(core.ConfigError, match="memory_days"):
+        make_show(edition={"memory_days": -1})
+    for bad in (0, 1.5):
+        with pytest.raises(core.ConfigError, match="repeat_penalty"):
+            make_show(edition={"repeat_penalty": bad})
+
+
+def test_collect_does_not_reselect_a_story_cited_in_the_last_episode(home, capsys, monkeypatch):
+    yesterday = datetime.now(timezone.utc) - timedelta(hours=24)
+    core.record_episode(home, "2026-11-25", 1, core.iso(yesterday))
+    cited = {"title": "Covered story", "url": "https://e.com/covered", "topic": "news",
+             "items": [{"title": "Covered story", "url": "https://e.com/covered", "summary": "x"}]}
+    core.record_coverage(home, "2026-11-25", 1, core.iso(yesterday), {1: cited}, 7)
+    feed = rss([("Covered story", "https://e.com/covered", 30, "x"), ("New story", "https://e.com/new", 2, "y")])
+    monkeypatch.setattr(agentpodcast, "fetch", lambda url: feed)
+    args = ["collect", "--home", str(home), "--date", "2026-11-26", "--show-all"]
+    assert agentpodcast.main(args) == 0
+    payload = json.loads((home / "data" / "2026-11-26" / "candidates.json").read_text(encoding="utf-8"))
+    assert [story["title"] for story in payload["selected"]] == ["New story"]
+    assert payload["covered"][0]["covered_in"]["number"] == 1
+    out = capsys.readouterr().out
+    assert "Already covered (1)" in out
+    assert "#1 Covered story" in out
+
+
+# --------------------------------------------------------------------------- #
 # init and render
 # --------------------------------------------------------------------------- #
 def test_init_copies_templates_and_scripts(tmp_path):
@@ -826,6 +970,9 @@ def test_render_builds_an_mp3(tmp_path):
     assert result["duration"] > 0
     assert core.load_ledger(home) == {"2026-11-25": 1}
     assert Path(result["sources"]).exists()
+    covered = core.load_coverage(home)["2026-11-25"]
+    assert covered["number"] == 1
+    assert [story["url"] for story in covered["stories"]] == ["https://example.com/story"]
 
 
 @needs_ffmpeg()

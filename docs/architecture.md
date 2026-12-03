@@ -27,7 +27,7 @@ flowchart LR
         brief_md[("brief.md")]
         script[("script.md")]
         episode[("output/EDITION.mp3<br/>sources.md")]
-        ledger[("state/editions.json<br/>cache/tts/")]
+        ledger[("state/editions.json<br/>state/covered.json<br/>cache/tts/")]
     end
 
     subgraph engine["Engine: deterministic, no model"]
@@ -63,7 +63,7 @@ flowchart LR
 
 What the diagram shows:
 
-- **Selection is reproducible.** `collect` only depends on the config, the feeds, the clock and when the last episode was collected (in `state/editions.json`), which sets the window. The same inputs give the same stories. See [How stories are selected](selection.md).
+- **Selection is reproducible.** `collect` only depends on the config, the feeds, the clock, when the last episode was collected (in `state/editions.json`), which sets the window, and what recent episodes cited (in `state/covered.json`). The same inputs give the same stories. See [How stories are selected](selection.md).
 - **The model cannot skip the checks.** The agent only writes `script.md`; the mp3 comes out of `render`, which runs the same validation as `check` and refuses a script with errors.
 - **The episode number has one owner.** `render` assigns it in `state/editions.json`; neither the agent nor the script sets it.
 - **Network use is explicit.** Feeds in `collect`, the TTS provider in `render`, and whatever the agent opens to verify a story or deliver the episode.
@@ -72,11 +72,11 @@ What the diagram shows:
 
 | # | Step | Who | Reads | Writes |
 |---|------|-----|-------|--------|
-| 1 | `collect` | engine | `config/`, the feeds, `state/editions.json` (for the window) | `data/<edition>/candidates.json`, `selected.json` |
+| 1 | `collect` | engine | `config/`, the feeds, `state/editions.json` (for the window), `state/covered.json` (to avoid repeats) | `data/<edition>/candidates.json`, `selected.json` |
 | 2 | `brief` | engine | `selected.json`, `show.yaml` | `data/<edition>/brief.md` |
 | 3 | write | agent | `brief.md`, the original articles | `data/<edition>/script.md` |
 | 4 | `check` | engine | `script.md`, `selected.json` | nothing: errors and warnings on screen |
-| 5 | `render` | engine | `script.md`, the TTS provider | `output/<edition>.mp3`, `data/<edition>/sources.md`, `state/editions.json` |
+| 5 | `render` | engine | `script.md`, the TTS provider | `output/<edition>.mp3`, `data/<edition>/sources.md`, `state/editions.json`, `state/covered.json` |
 | 6 | deliver | agent | the mp3 and `sources.md` | your chat, a folder, or both |
 
 Steps 3 and 4 repeat until `check` reports no errors. The script format is in [`script-format.md`](../skills/agent-podcast/references/script-format.md).
@@ -129,7 +129,7 @@ How to set one up: [Scheduling](scheduling.md).
 | `scripts/` | the show's own copy of the engine | `init` (refreshed with `init --update`) |
 | `data/<edition>/` | `candidates.json`, `selected.json`, `brief.md`, `script.md`, `sources.md` | `collect`, `brief`, the agent, `render` |
 | `output/` | one mp3 per edition | `render` |
-| `state/` | `editions.json`: each episode's number and when its stories were collected; `collect` reads it to set the window | `render` |
+| `state/` | `editions.json`: each episode's number and when its stories were collected; `collect` reads it to set the window. `covered.json`: the stories each recent episode cited; `collect` reads it so they are not repeated | `render` |
 | `cache/tts/<edition>/` | synthesised lines, reused by a second render of the same edition | `render` |
 
 Nothing outside the show directory is touched. Move it, copy it or delete it.

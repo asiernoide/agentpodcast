@@ -8,8 +8,10 @@ flowchart LR
     window --> filter
     feeds["Every enabled feed<br/>and GitHub project"] --> filter["Filters<br/>window · exclude<br/>url_exclude · vetoes"]
     filter --> score["Score each item"]
+    covered["Recent episodes<br/>state/covered.json"] --> memory
     score --> cluster["Cluster similar<br/>headlines"]
-    cluster --> select["Select, best first<br/>within the limits"]
+    cluster --> memory["Drop and cool down<br/>covered stories"]
+    memory --> select["Select, best first<br/>within the limits"]
     select --> out["selected.json"]
 ```
 
@@ -22,7 +24,7 @@ window = time since the last rendered episode was collected + overlap_hours (12)
 ```
 
 - **Daily:** 24 h + 12 h = 36 h. **Every three days:** 84 h. **Weekdays:** Monday's episode covers the weekend.
-- **The overlap** catches items whose feed date is earlier than the moment they appeared in the feed. It also lets in some stories the previous episode already saw; [issue #4](https://github.com/asiernoide/agentpodcast/issues/4) will remember covered stories so they are not repeated.
+- **The overlap** catches items whose feed date is earlier than the moment they appeared in the feed. It also lets in some stories the previous episode already saw; the [memory of covered stories](#5-memory-of-covered-stories) keeps them from being repeated.
 - **Only rendered episodes count.** A test `collect` does not move the next window. The time comes from `state/editions.json`, which `render` updates.
 - **First episode:** `window_hours` (36).
 - **After a long break**, one episode never reaches further back than `max_window_hours` (168, a week): older news is no longer current. The next episode starts from that one as usual. When a person is there, the agent asks before collecting a capped episode (`doctor` warns about it); a scheduled run goes ahead and says so.
@@ -98,7 +100,16 @@ Selection stops at `edition.target_stories`. Topic weight is already part of the
 - `collect --show-all` prints the dropped stories with their scores: the quickest way to see why something did not make it.
 - With few feeds, `max_per_source` usually decides everything. To change the mix, add feeds rather than adjusting weights. [The worked example](example.md) shows this with a real run.
 - A topic used by a feed but not declared in `show.yaml` gets weight 0.5 and no quota; `doctor` warns about it.
+- A story that keeps coming back scores lower for a few episodes: `--show-all` says `cooling down` and why. Lower `repeat_penalty` to make that stronger, or set it to `1` to turn it off.
 
-## Planned changes
+## 5. Memory of covered stories
 
-[Issue #4](https://github.com/asiernoide/agentpodcast/issues/4) proposes remembering covered stories across episodes, so the overlap and ongoing stories do not bring back what the last episode already said. This page will describe it once it ships.
+The overlap, and an ongoing story that gets a new article every day (a trial, a product cycle, an election), would bring back what the last episode already said. So the engine remembers what each episode cited.
+
+- **What is remembered.** `render` writes `state/covered.json`: for each story the script cites, its headline, topic, family, and every article clustered into it (link, headline and summary). Stories the brief offered but the script did not cite are not remembered. Episodes older than `edition.memory_days` (7) are forgotten.
+- **The same article is dropped.** Before clustering, `collect` drops any item whose link (after removing tracking parameters) an episode cited in the last `memory_days`.
+- **The same story is cooled down.** A story under a new link is the same story when a headline passes the clustering threshold, or when the names and figures in its headline and summary (capitalised words that do not open a sentence, and words with a digit) overlap those of a covered article by at least 40%, with at least two in common. Comparing every word of the summaries would not work: two stories on one topic share much of their vocabulary ("new model", "available today"), but not their names and figures. In languages without capitals, only figures count.
+- **Cool-down.** For each of the last 3 episodes that carried the same story, or a story of the same `scoring.families` entry, the score is multiplied by `edition.repeat_penalty` (0.5): a recurring story or theme has to beat fresh ones to get in. An episode counts once, even if it carried both.
+- **Visible.** A covered story that still gets in is marked in `brief.md` with the episode that covered it, so the writer tells only what is new or drops it. `collect` prints why a story was cooled down, and `--show-all` also lists the articles dropped as already covered. `candidates.json` keeps both.
+
+The engine does not decide whether a covered story brings something new: the score decides whether it gets in, and the writer decides what to say about it.
