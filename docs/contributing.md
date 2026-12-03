@@ -8,6 +8,17 @@ Agent Podcast is created and maintained by Asier Gallego Roca, who sets the proj
 
 By opening a pull request you agree that your contribution is licensed under the project's [MIT license](../LICENSE). You keep the copyright of your changes, and your authorship stays in the git history.
 
+## Working on an issue
+
+Saying you are on an issue saves others from opening a second pull request for it. It is a courtesy, not a lock.
+
+1. **Pick a free issue:** no assignee and no open pull request linked to it.
+2. **Claim it:** comment `/take` on the issue. A bot assigns it to you, or tells you who has it.
+3. **Open the pull request within 14 days**, with `Closes #<number>` in the description. A draft is fine. Need longer? Comment how it is going, or `/take` again: either keeps the issue yours for another 14 days.
+4. **Changed your mind?** Comment `/drop` and the issue is free again.
+
+A claim lapses after 14 days with no linked pull request and no comment from its assignee: comment `/take` and the bot reassigns it to you, so go ahead and do it. Before that, prefer to talk in the issue than to open a competing pull request; if one does arrive, the maintainer keeps whichever is better. Typo and one-line doc fixes do not need claiming.
+
 ## Writing issues
 
 Descriptive and concrete, but as short as possible:
@@ -69,4 +80,4 @@ CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) compiles the scri
 - What the agent needs to operate (config keys, the script format, troubleshooting) goes in `skills/agent-podcast/references/`, because it ships with the skill.
 - Explanations, rationale and guides for people go in `docs/`, linking to `references/` instead of copying its tables.
 - The README stays short: what the project is, how it works at a glance, and links here.
-- A change in behaviour updates the docs in the same pull request, and gets a short, plain line in [`CHANGELOG.md`](../CHANGELOG.md) under the next version, which the maintainer sets at release time.
+- A change in behaviour updates the docs in the same pull request, and gets a short, plain line in [`CHANGELOG.md`](../CHANGELOG.md) under `Unreleased`, with the issue number. The maintainer turns that section into a version at release time.

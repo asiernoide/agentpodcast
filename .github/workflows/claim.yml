@@ -1,0 +1,81 @@
+name: Claim issues
+
+# `/take` in an issue comment assigns the issue to whoever wrote it; `/drop` releases it.
+# Assignment is a courtesy, not a lock: a claim with no linked pull request and no
+# comment from its assignee for STALE_DAYS passes to the next person who asks. The
+# assignee keeps it by commenting, for example `/take` again when they need more time.
+# The rules are in docs/contributing.md ("Working on an issue").
+# GitHub lets an issue be assigned to anyone who has commented on it, so contributors
+# without write access can be assigned too.
+
+on:
+  issue_comment:
+    types: [created]
+
+# Only assigns and comments. Nothing from the repository is checked out or run, and the
+# comment text only reaches the script through an environment variable.
+permissions:
+  issues: write
+
+jobs:
+  claim:
+    # Issues only, not pull requests, and only comments that start with a command.
+    if: >-
+      !github.event.issue.pull_request &&
+      (startsWith(github.event.comment.body, '/take') || startsWith(github.event.comment.body, '/drop'))
+    runs-on: ubuntu-latest
+    # Two `/take` comments on the same issue run one after the other, so the first wins.
+    concurrency:
+      group: claim-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Assign or release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+          BODY: ${{ github.event.comment.body }}
+          STALE_DAYS: 14
+        run: |
+          command=$(printf '%s\n' "$BODY" | head -n 1 | awk '{print $1}')
+          state=$(gh issue view "$ISSUE" --json state -q .state)
+          assignees=" $(gh issue view "$ISSUE" --json assignees -q '[.assignees[].login] | join(" ")') "
+          mention() { echo $1 | sed 's/[^ ][^ ]*/@&/g'; }
+          case "$command" in
+            /take)
+              if [ "$state" != "OPEN" ]; then
+                gh issue comment "$ISSUE" --body "This issue is closed, so it cannot be taken."
+              elif [ "$assignees" = "  " ]; then
+                gh issue edit "$ISSUE" --add-assignee "$COMMENTER"
+                gh issue comment "$ISSUE" --body "Assigned to @$COMMENTER. Please open a pull request within $STALE_DAYS days (a draft is fine), or comment here how it is going or \`/take\` again if you need more time; otherwise someone else may take it. Comment \`/drop\` if you stop."
+              elif [[ "$assignees" == *" $COMMENTER "* ]]; then
+                # Their comment is new activity, so the claim's clock starts again.
+                gh issue comment "$ISSUE" --body "Still assigned to @$COMMENTER, with another $STALE_DAYS days from now."
+              else
+                # The claim's last sign of life: when it was assigned, or the assignee's
+                # latest comment. A linked pull request keeps it alive.
+                assigned=$(gh api "repos/$GH_REPO/issues/$ISSUE/timeline" --paginate \
+                  -q '.[] | select(.event == "assigned") | .created_at' | sort | tail -n 1)
+                commented=$(gh issue view "$ISSUE" --json assignees,comments -q \
+                  '[.assignees[].login] as $a | [.comments[] | select(.author.login as $l | $a | index($l)) | .createdAt] | max // ""')
+                linked=$(gh issue view "$ISSUE" --json closedByPullRequestsReferences -q '.closedByPullRequestsReferences | length')
+                last=$(printf '%s\n%s\n' "$assigned" "$commented" | sort | tail -n 1)
+                idle=$(( ($(date -u +%s) - $(date -u -d "${last:-1970-01-01T00:00:00Z}" +%s)) / 86400 ))
+                taken=$(mention "$assignees")
+                if [ "$linked" = "0" ] && [ "$idle" -ge "$STALE_DAYS" ]; then
+                  for login in $assignees; do gh issue edit "$ISSUE" --remove-assignee "$login"; done
+                  gh issue edit "$ISSUE" --add-assignee "$COMMENTER"
+                  gh issue comment "$ISSUE" --body "$taken had this for $idle days with no pull request or news, so it is now assigned to @$COMMENTER. Thanks for the start; feel free to help in the new pull request."
+                else
+                  gh issue comment "$ISSUE" --body "@$COMMENTER this issue is already assigned to $taken. If there is no pull request or news from them for $STALE_DAYS days, comment \`/take\` again and it is yours. Meanwhile, a different approach is welcome here."
+                fi
+              fi
+              ;;
+            /drop)
+              if [[ "$assignees" == *" $COMMENTER "* ]]; then
+                gh issue edit "$ISSUE" --remove-assignee "$COMMENTER"
+                gh issue comment "$ISSUE" --body "@$COMMENTER is no longer working on this; it is free to take with \`/take\`."
+              fi
+              ;;
+          esac

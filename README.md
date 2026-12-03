@@ -155,6 +155,8 @@ Everything lives in the show directory. Move it, copy it or delete it; nothing o
 
 Created and maintained by [Asier Gallego Roca](https://github.com/asiernoide). Contributions are welcome through pull requests; every one is reviewed and merged by the maintainer, who also decides the project's direction.
 
+Before working on an issue, comment `/take` on it and a bot assigns it to you, so nobody else starts on the same issue. How claims work: [Contributing](docs/contributing.md#working-on-an-issue).
+
 ## License
 
 MIT, © 2026 Asier Gallego Roca. See [`LICENSE`](LICENSE). Copies and derived works must keep that copyright and license notice.
