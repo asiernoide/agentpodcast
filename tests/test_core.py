@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
@@ -1134,3 +1136,32 @@ def test_skill_version_matches_the_engine():
         encoding="utf-8"
     )
     assert f"\nversion: {core.VERSION}\n" in skill
+
+
+def test_check_writes_utf8_to_redirected_streams(home):
+    draft = home / "utf8-draft.md"
+    draft.write_text(
+        script("## 中文标题\nANA: One.\nBO: Two.\n李: Three.\nOther: Four.\n[Sources: 1]\n"),
+        encoding="utf-8",
+    )
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+
+    def check(path):
+        return subprocess.run(
+            [sys.executable, agentpodcast.__file__, "check", str(path), "--home", str(home)],
+            env=env,
+            capture_output=True,
+            timeout=20,
+        )
+
+    result = check(draft)
+    assert result.returncode == 1, result.stderr.decode("utf-8", errors="replace")
+    assert "中文标题" in result.stdout.decode("utf-8")
+    assert "unknown speaker label(s):" in result.stdout.decode("utf-8")
+    assert not result.stderr
+
+    missing = home / "不存在.md"
+    result = check(missing)
+    assert result.returncode == 2
+    assert "script not found:" in result.stderr.decode("utf-8")
+    assert missing.name in result.stderr.decode("utf-8")
