@@ -66,7 +66,7 @@ Eight things to settle. Adapt the wording; do not read them verbatim.
 3. **Schedule.** Timezone, preferred delivery time and cadence (daily, weekdays, weekly).
 4. **Length.** Target words or minutes. 1500 words is about 10 minutes.
 5. **Topics and sources.** Ask for feed URLs, or an OPML export from their RSS reader. If they have no feeds, offer to find a few for their topics with web search and confirm the list before writing it.
-6. **Hosts.** One to three. Names must be one word (they become the script labels), plus a one-line character brief for each.
+6. **Hosts.** One to three. Ask for a one-word name and a one-line character brief for each. Names become script labels. They can start with a letter from any alphabet, such as `Iñaki` or `小林`.
 7. **Voices.** Edge works without a key: run `voices --locale <locale>` and offer two or three candidates per host. If they want OpenAI, ElevenLabs or Gemini, set `audio.provider` and tell them which environment variable must hold the key (`OPENAI_API_KEY`, `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`); the voice is the provider's name or ID. Never ask them to paste a key into the chat or the YAML.
 8. **Delivery.** This chat through your own messaging tool, a folder, or both. Never assume a platform.
 

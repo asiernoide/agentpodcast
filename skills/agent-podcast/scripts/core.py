@@ -128,7 +128,6 @@ COMMON_NAMES = {
     "supreme", "president", "presidente", "presidenta", "state", "estado",
     "but", "now", "today", "here", "hoy", "pero", "tras", "segun", "aunque", "ademas",
 }
-SPEAKER_TOKEN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}$")
 # An edition names a folder in data/, output/ and cache/: a date or a plain slug,
 # never a path.
 EDITION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z_-]{0,63}$")
@@ -274,6 +273,14 @@ def unknown_keys(show_data: dict[str, Any], sources_data: dict[str, Any]) -> lis
     return sorted(set(found))
 
 
+def _speaker_token(name: str) -> bool:
+    return (
+        1 <= len(name) <= 24
+        and name[0].isalpha()
+        and all(char.isalpha() or char.isdecimal() or char in "-_" for char in name[1:])
+    )
+
+
 def validate_show(data: dict[str, Any]) -> dict[str, Any]:
     """Normalise show.yaml and fail with an actionable message."""
     show_raw = data.get("show")
@@ -344,9 +351,10 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(host, dict):
             raise ConfigError(f"{where}: must be a mapping")
         name = _as_str(_require(host, "name", where), f"{where}.name").strip()
-        if not SPEAKER_TOKEN_RE.match(name):
+        if not _speaker_token(name):
             raise ConfigError(
-                f"{where}.name: use one word with letters, digits, `-` or `_` "
+                f"{where}.name: use one word of up to 24 characters starting with a letter, "
+                "followed by letters, digits, `-` or `_` "
                 f"(it becomes the script label), got {name!r}"
             )
         if name.casefold() in seen_names:
@@ -1515,12 +1523,7 @@ def parse_source_ids(body: str) -> tuple[list[int], list[str]]:
 
 def parse_script(text: str, hosts: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     meta, body = split_frontmatter(text)
-    labels = [host["name"] for host in hosts]
-    speaker_re = re.compile(
-        r"^(?P<label>" + "|".join(re.escape(label) for label in labels) + r"):\s*(?P<text>.+)$",
-        re.I,
-    )
-    unknown_re = re.compile(r"^(?P<label>[A-Za-z][A-Za-z0-9_-]{1,23}):\s+.+$")
+    speakers = {host["name"].casefold(): host["name"] for host in hosts}
     sources_re = re.compile(r"^\[Sources:\s*(?P<body>.*?)\]\s*$", re.I)
     blocks: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
@@ -1556,18 +1559,15 @@ def parse_script(text: str, hosts: list[dict[str, Any]]) -> tuple[dict[str, Any]
                 current["sources"] += [number for number in ids if number not in current["sources"]]
                 current.setdefault("bad_sources", []).extend(bad)
             continue
-        speaker_match = speaker_re.match(line)
-        if speaker_match:
-            label = speaker_match.group("label").upper()
-            canonical = next(host["name"] for host in hosts if host["name"].casefold() == label.casefold())
-            current["lines"].append({"speaker": canonical, "text": speaker_match.group("text").strip()})
-            current["raw"].append(line)
-            continue
-        if unknown_re.match(line):
-            current["raw"].append(line)
-            current.setdefault("unknown", []).append(line.split(":", 1)[0])
-            continue
         current["raw"].append(line)
+        label, separator, speech = line.partition(":")
+        if not separator or not speech:
+            continue
+        canonical = speakers.get(label.casefold())
+        if canonical is not None:
+            current["lines"].append({"speaker": canonical, "text": speech.strip()})
+        elif speech[0].isspace() and _speaker_token(label):
+            current.setdefault("unknown", []).append(label)
     return meta, blocks
 
 

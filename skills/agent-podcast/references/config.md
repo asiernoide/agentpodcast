@@ -49,7 +49,7 @@ One to three hosts. Each one has:
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `name` | one word | required | Becomes the script label (`ANA:`). Letters, digits, `-` and `_` only. |
+| `name` | one word | required | Becomes the script label (`JOSÉ:`, `小林:`). Use up to 24 characters, starting with a letter from any alphabet. Letters, digits, `-` and `_` are allowed. Names must be unique ignoring case. |
 | `voice` | string | required | Provider voice: an Edge `ShortName` such as `en-GB-SoniaNeural`, an OpenAI or Gemini voice name, an ElevenLabs voice ID, or whatever your `command` expects. |
 | `rate` | string | `+0%` | Speaking rate, e.g. `-5%` or `+8%`. Edge uses it directly; OpenAI and ElevenLabs get it as speed. |
 | `pitch` | string | `+0Hz` | Edge only, e.g. `-12Hz`. |

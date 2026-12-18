@@ -52,6 +52,26 @@ def test_show_rejects_multiword_host_names():
         )
 
 
+def test_unicode_host_labels_preserve_configured_names():
+    hosts = [{"name": name, "voice": "v"} for name in ("José", "李", "Weiß")]
+    show = make_show(hosts=hosts)
+    text = script("## 01 · Hello\nJOSÉ: Welcome.\n李: Hi.\nWEISS: Thanks.\n[Sources: 1]\n")
+    _, blocks = core.parse_script(text, show["hosts"])
+    assert [line["speaker"] for line in blocks[0]["lines"]] == ["José", "李", "Weiß"]
+    assert not core.validate_script(text, show, sources_map())["errors"]
+
+
+def test_unicode_host_names_must_be_distinct_after_casefolding():
+    with pytest.raises(core.ConfigError, match="duplicate host name"):
+        make_show(hosts=[{"name": name, "voice": "v"} for name in ("Weiß", "WEISS")])
+
+
+@pytest.mark.parametrize("name", ["2Zoë", "_Zoë", "Zoë!", "李" * 25])
+def test_unicode_host_names_still_require_a_short_label_starting_with_a_letter(name):
+    with pytest.raises(core.ConfigError, match="one word"):
+        make_show(hosts=[{"name": name, "voice": "v"}])
+
+
 def test_show_requires_title():
     with pytest.raises(core.ConfigError, match="title"):
         core.validate_show({"show": {}, "hosts": [{"name": "A", "voice": "v"}], "topics": {"n": {}}})
@@ -1004,6 +1024,21 @@ def test_init_refuses_to_run_from_the_show_copy(tmp_path, monkeypatch):
     monkeypatch.setattr(agentpodcast, "__file__", str(target / "scripts" / "agentpodcast.py"))
     with pytest.raises(core.ConfigError, match="skill directory"):
         agentpodcast.command_init(argparse.Namespace(home=str(target), force=False, update=True))
+
+
+def test_check_matches_unicode_hosts_and_reports_unknown_labels(home, capsys):
+    config = home / "config" / "show.yaml"
+    data = config.read_text(encoding="utf-8").replace("name: Ana", "name: Iñaki").replace("name: Bo", "name: 小林")
+    config.write_text(data, encoding="utf-8")
+    path = home / "draft.md"
+    body = "## 01 · Hi\nIÑAKI: One.\n小林: Two.\n[Sources: 1]\n"
+    path.write_text(script(body), encoding="utf-8")
+    assert agentpodcast.main(["check", str(path), "--home", str(home)]) == 0
+    capsys.readouterr()
+
+    path.write_text(script(body + "李: Three.\n"), encoding="utf-8")
+    assert agentpodcast.main(["check", str(path), "--home", str(home)]) == 1
+    assert "unknown speaker label(s): 李" in capsys.readouterr().out
 
 
 def test_check_uses_the_edition_of_the_script(home, capsys):
