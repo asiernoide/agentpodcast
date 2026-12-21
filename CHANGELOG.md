@@ -7,6 +7,7 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 ### Added
 
 - Episodes remember the stories they cited. An article an earlier episode used is not selected again, and a story or theme the last few episodes already carried scores lower, so it has to beat fresh news to get back in. When it does, the brief tells the writer it was already covered. Set with `edition.memory_days` and `edition.repeat_penalty`. (#4)
+- `check` warns about quotes, names and dates that are not in the cited stories, not only figures. Names your show always uses go in `scoring.known_names`. (#5)
 - `collect` warns when topic quotas leave the episode short of `target_stories`. (#35)
 - A sample episode you can play from the README.
 
@@ -17,6 +18,7 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 
 ### Fixed
 
+- The day of a date (`25 November`) is no longer checked as a figure. (#5)
 - Host names and script labels now accept letters from any alphabet and match without regard to case. (#22)
 - Redirected CLI output uses UTF-8 so Unicode script text and diagnostics remain readable on Windows. (#54)
 - Release candidates such as `v0.40.19-rc0` are skipped with `stable_only`, also when only the tag says so. (#33)

@@ -34,7 +34,7 @@ flowchart LR
         direction TB
         collect["collect<br/>fetch · score<br/>cluster · select"]
         brief["brief"]
-        check["check<br/>structure · speakers<br/>sources · figures"]
+        check["check<br/>structure · speakers<br/>sources · claims"]
         render["render<br/>validate · TTS<br/>ffmpeg · ID3"]
     end
 
@@ -107,7 +107,7 @@ sequenceDiagram
     loop until no errors
         A->>E: check script.md
         E-->>A: errors and warnings
-        A->>A: fix errors, verify or drop flagged figures
+        A->>A: fix errors, verify or drop flagged claims
     end
     A->>E: render script.md
     E->>E: validate again

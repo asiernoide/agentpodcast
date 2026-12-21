@@ -13,7 +13,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import unquote
@@ -145,7 +145,7 @@ SHOW_KEYS: dict[str, set[str] | None] = {
     "scoring": {
         "impact_words", "impact_step", "impact_cap", "interest_step", "interest_cap",
         "corroboration_step", "corroboration_cap", "penalties", "vetoes",
-        "families",
+        "families", "known_names",
     },
     "audio": {
         "provider", "model", "api_key_env", "base_url", "voice_settings", "command",
@@ -438,6 +438,7 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
         "penalties": penalties,
         "families": families,
         "vetoes": _as_words(scoring_raw.get("vetoes"), "scoring.vetoes"),
+        "known_names": _as_words(scoring_raw.get("known_names"), "scoring.known_names"),
     }
 
     audio_raw = data.get("audio") or {}
@@ -1725,12 +1726,308 @@ def figure_supported(token: str, unit: str | None, corpus: str) -> bool:
     return False
 
 
+# Quotes, names and dates. Like the figure check, these compare the script with the
+# cited text and only warn: they cannot tell a paraphrase or a translation from an
+# invention, so a warning means "verify this", not "this is false".
+QUOTE_RE = re.compile(
+    r"""(?<!\d)"(?=\S)([^"]+)(?<=\S)"|“([^“”]+)”|„([^„“”]+)[“”]|«([^«»]+)»|「([^「」]+)」"""
+)
+ELLIPSIS_RE = re.compile(r"[\[(]?(?:\.{3}|…)[\])]?")
+# A word, with the numbered parts of an identifier kept together (`GPT-5.2`, `F-35`).
+NAME_RE = re.compile(r"[^\W_]+(?:[-.][^\W_]*\d[^\W_]*)*")
+INNER_CAPITAL_RE = re.compile(r"[^\W\d_]*[a-zß-öø-ÿ][A-ZÀ-ÖØ-Þ]")
+HONORIFIC_RE = re.compile(r"\b(?:mr|mrs|ms|dr|dra|sr|sra|st|prof)\.$", re.I)
+# Capitals that are vocabulary, or a country the source calls `US`, not names to verify.
+# Two-letter ones (`AI`, `EU`) are always skipped.
+COMMON_CAPITALS = {
+    "ceo", "cfo", "cto", "coo", "phd", "api", "cpu", "gpu", "ram", "ssd", "usb", "pdf", "sms",
+    "faq", "diy", "dna", "adn", "rna", "arn", "gdp", "pib", "gps", "led", "llm", "ok",
+    "united", "states", "unidos",
+}
+
+LANGUAGE_NAMES = {
+    "en": {"en", "eng", "english", "ingles"},
+    "es": {"es", "spa", "spanish", "espanol", "castellano"},
+    "fr": {"fr", "fra", "fre", "french", "francais", "frances"},
+    "de": {"de", "deu", "ger", "german", "deutsch", "aleman"},
+    "it": {"it", "ita", "italian", "italiano"},
+    "pt": {"pt", "por", "portuguese", "portugues"},
+}
+# Without accents, January and Monday first.
+MONTHS = {
+    "en": "january february march april may june july august september october november december",
+    "es": "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre",
+    "fr": "janvier fevrier mars avril mai juin juillet aout septembre octobre novembre decembre",
+    "de": "januar februar marz april mai juni juli august september oktober november dezember",
+    "it": "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre",
+    "pt": "janeiro fevereiro marco abril maio junho julho agosto setembro outubro novembro dezembro",
+}
+WEEKDAYS = {
+    "en": "monday tuesday wednesday thursday friday saturday sunday",
+    "es": "lunes martes miercoles jueves viernes sabado domingo",
+    "fr": "lundi mardi mercredi jeudi vendredi samedi dimanche",
+    "de": "montag dienstag mittwoch donnerstag freitag samstag sonntag",
+    "it": "lunedi martedi mercoledi giovedi venerdi sabato domenica",
+    "pt": "segunda-feira terca-feira quarta-feira quinta-feira sexta-feira sabado domingo",
+}
+# Only read next to a day number (`Nov. 25`): on their own they are other words.
+MONTH_ABBREVIATIONS = {
+    "en": "jan feb mar apr - jun jul aug sep oct nov dec",
+    "es": "ene feb mar abr - jun jul ago sep oct nov dic",
+}
+MONTH_NUMBERS = {
+    language: {name: number for number, name in enumerate(names.split(), 1)}
+    for language, names in MONTHS.items()
+}
+MONTH_NUMBERS["es"]["setiembre"] = 9
+SHORT_MONTH_NUMBERS = {
+    language: {name: number for number, name in enumerate(names.split(), 1) if name != "-"} | {"sept": 9}
+    for language, names in MONTH_ABBREVIATIONS.items()
+}
+WEEKDAY_NUMBERS = {
+    language: {name: number for number, name in enumerate(names.split())}
+    for language, names in WEEKDAYS.items()
+}
+WEEKDAY_NUMBERS["de"]["sonnabend"] = 5
+CAPITALISED_DATES = {"en", "de"}  # the others write months and weekdays in lower case
+
+NUMERIC_DATE_RE = re.compile(
+    r"(?<![\w./-])(?:(?P<year>\d{4})-(?P<month>\d\d)-(?P<day>\d\d)"
+    r"|(?P<first>\d{1,2})[/.](?P<second>\d{1,2})[/.](?P<last>(?:19|20)\d\d))(?!\d)"
+)
+
+
+def _date_patterns(language: str) -> tuple[list[re.Pattern[str]], re.Pattern[str]]:
+    """(day and month together, a month or weekday on its own) for one language."""
+    full = "|".join(sorted(MONTH_NUMBERS[language], key=len, reverse=True))
+    short = "|".join(sorted(SHORT_MONTH_NUMBERS.get(language, {}), key=len, reverse=True))
+    month = rf"(?P<month>{full}{'|' + short if short else ''})\b"
+    year = r"(?:\.?,?\s+(?:del?\s+)?(?P<year>(?:19|20)\d\d)\b)?"
+    together = [
+        rf"(?<![\w.,:/])(?P<day>\d{{1,2}})(?:st|nd|rd|th|er|º|°|\.)?\s+(?:of\s+|de\s+)?{month}{year}"
+    ]
+    if language == "en":
+        together.append(
+            rf"\b{month}\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?\b"
+            rf"(?![.,:]\d|\s?%|\s+(?:percent|per\s?cent|thousand|million|billion)\b){year}"
+        )
+    alone = "|".join([full, *WEEKDAY_NUMBERS[language]])
+    return [re.compile(pattern, re.I) for pattern in together], re.compile(rf"\b(?:{alone})\b", re.I)
+
+
+DATE_PATTERNS = {language: _date_patterns(language) for language in MONTHS}
+
+
+def show_language(value: str) -> str:
+    """The two-letter code behind `show.language` (`en-GB`, `German`), or "" if not listed."""
+    for word in WORD_RE.findall(strip_accents(fold(value))):
+        for code, names in LANGUAGE_NAMES.items():
+            if word in names:
+                return code
+    return ""
+
+
+def _opens_sentence(before: str) -> bool:
+    """True when a word after `before` is capitalised by position, whatever it is."""
+    if before.endswith(("¿", "¡")):
+        return True
+    rest = before.rstrip(" \t\u00a0\"'“”„«»‘’([{「")
+    if not rest.strip(" -–—"):
+        return True
+    return rest[-1] in ".!?…:。！？：" and not HONORIFIC_RE.search(rest)
+
+
+def _quote_spans(text: str) -> list[tuple[int, int, str]]:
+    return [
+        (match.start(), match.end(), next(group for group in match.groups() if group is not None).strip(" \t\u00a0,"))
+        for match in QUOTE_RE.finditer(text)
+    ]
+
+
+def _plain_words(text: str) -> list[str]:
+    return WORD_RE.findall(strip_accents(fold(text)))
+
+
+def quote_supported(quote: str, corpus: str) -> bool:
+    """True when the cited text has the same words in the same order.
+
+    Case, accents and punctuation do not count, and a quote cut with an ellipsis needs
+    each of its parts. Chinese and Japanese are compared without spaces.
+    """
+    glue = "" if CJK_CHAR_RE.search(quote) else " "
+    haystack = glue + glue.join(_plain_words(corpus)) + glue
+    parts = (_plain_words(part) for part in ELLIPSIS_RE.split(quote))
+    return all(glue + glue.join(words) + glue in haystack for words in parts if words)
+
+
+def _number_forms(word: str) -> set[str]:
+    """A name with and without a final `s`: `iPhone`/`iPhones`, `Merkel`/`Merkels`."""
+    return {word, word + "s", word[:-1]} if word.endswith("s") else {word, word + "s"}
+
+
+def unsupported_names(text: str, corpus: str, language: str, ignored: set[str]) -> list[str]:
+    """Names in one spoken line that the cited text does not have, as written.
+
+    A name is a capitalised word that does not open a sentence, or a word that is a name
+    wherever it stands: a capital inside (`OpenAI`, `iPhone`) or a numbered identifier
+    (`GPT-6`). German capitalises every noun, so there only the second kind counts.
+    Quoted text is left to the quote check. Consecutive missing words are one name.
+    """
+    text = unicodedata.normalize("NFC", text)
+    # Chinese and Japanese put no space around a Latin name; a blank per character does,
+    # and keeps the positions.
+    spaced = CJK_CHAR_RE.sub(" ", text)
+    corpus_words = _plain_words(CJK_CHAR_RE.sub(" ", corpus))
+    known = set(corpus_words) | ignored
+    phrases = f" {' '.join(corpus_words)} "
+    quotes = _quote_spans(text)
+    found: list[tuple[int, int]] = []
+    for match in NAME_RE.finditer(spaced):
+        word, start, end = match.group(0), match.start(), match.end()
+        if any(left <= start < right for left, right, _ in quotes):
+            continue
+        plain = strip_accents(fold(word))
+        if any(char.isdigit() for char in word):
+            # `4K` and `57bn` start with a digit: those are figures.
+            if word[0].isdigit() or not any(char.isupper() for char in word) or plain in ignored:
+                continue
+            parts = _plain_words(word)
+            if f" {' '.join(parts)} " in phrases or "".join(parts) in known:
+                continue
+        else:
+            if len(word) < 2 or (len(word) == 2 and word.isupper()):
+                continue
+            if not INNER_CAPITAL_RE.match(word) and (
+                not word[0].isupper() or language == "de" or _opens_sentence(text[:start])
+            ):
+                continue
+            if _number_forms(plain) & known:
+                continue
+        if found and re.fullmatch(r"[\s'’-]|\s\w['’]", text[found[-1][1] : start]):
+            found[-1] = (found[-1][0], end)
+        else:
+            found.append((start, end))
+    return [text[start:end] for start, end in found]
+
+
+def _is_date_word(word: str, language: str, opens: bool, spoken: bool) -> bool:
+    """Whether a month or weekday name is used as one, going by its case."""
+    if language in CAPITALISED_DATES:
+        # "May I...", "March on": only a capital by position.
+        return word[0].isupper() and not (spoken and opens and word.casefold() in {"may", "march"})
+    # `Plácido Domingo` is not a Sunday. A headline may capitalise anything.
+    return not spoken or opens or word[0].islower()
+
+
+def find_dates(
+    text: str, languages: Iterable[str], spoken: bool = True
+) -> list[tuple[int, int, str, set[tuple[int, int, int]]]]:
+    """Dates as (start, end, kind, readings), in the order they appear.
+
+    kind is `date` (readings are (year or 0, month, day)), `month` ((0, month, 0)) or
+    `weekday` ((0, 0, weekday), Monday is 0). `03/04/2026` has two readings. `spoken`
+    is False for the cited text, where a doubtful word is taken as a date.
+    """
+    # One character per character, so that positions in `text` stay valid.
+    plain = "".join(unicodedata.normalize("NFD", char)[0] for char in text)
+    found: list[tuple[int, int, str, set[tuple[int, int, int]]]] = []
+
+    def free(match: re.Match[str]) -> bool:
+        return all(match.end() <= start or match.start() >= end for start, end, _, _ in found)
+
+    def add(match: re.Match[str], readings: set[tuple[int, int, int]]) -> None:
+        valid = {(y, m, d) for y, m, d in readings if 1 <= m <= 12 and 1 <= d <= 31}
+        if valid and free(match):
+            found.append((match.start(), match.end(), "date", valid))
+
+    for match in NUMERIC_DATE_RE.finditer(plain):
+        if match.group("year"):
+            add(match, {(int(match.group("year")), int(match.group("month")), int(match.group("day")))})
+        else:
+            first, second, year = (int(match.group(key)) for key in ("first", "second", "last"))
+            add(match, {(year, second, first), (year, first, second)})
+    for language in languages:
+        together, alone = DATE_PATTERNS[language]
+        months = MONTH_NUMBERS[language]
+        for pattern in together:
+            for match in pattern.finditer(plain):
+                name = match.group("month")
+                if language in CAPITALISED_DATES and not name[0].isupper():
+                    continue
+                month = months.get(name.casefold()) or SHORT_MONTH_NUMBERS[language][name.casefold()]
+                add(match, {(int(match.group("year") or 0), month, int(match.group("day")))})
+        for match in alone.finditer(plain):
+            name = match.group(0)
+            if not free(match) or not _is_date_word(
+                name, language, _opens_sentence(plain[: match.start()]), spoken
+            ):
+                continue
+            month = months.get(name.casefold())
+            if month:
+                found.append((match.start(), match.end(), "month", {(0, month, 0)}))
+            else:
+                weekday = WEEKDAY_NUMBERS[language][name.casefold()]
+                found.append((match.start(), match.end(), "weekday", {(0, 0, weekday)}))
+    return sorted(found, key=lambda entry: entry[:2])
+
+
+def known_dates(corpus: str, days: Iterable[date]) -> dict[str, set[tuple[int, int, int]]]:
+    """What the cited text says in any listed language, plus `days` in full."""
+    known: dict[str, set[tuple[int, int, int]]] = {"date": set(), "month": set(), "weekday": set()}
+    for _, _, kind, readings in find_dates(corpus, MONTHS, spoken=False):
+        known[kind] |= readings
+    for day in days:
+        known["date"].add((day.year, day.month, day.day))
+        known["weekday"].add((0, 0, day.weekday()))
+    known["month"] |= {(0, month, 0) for _, month, _ in known["date"]}
+    return known
+
+
+def date_supported(
+    kind: str, readings: set[tuple[int, int, int]], known: dict[str, set[tuple[int, int, int]]]
+) -> bool:
+    """True when the date is known. A year only counts when both sides give one."""
+    if kind != "date":
+        return bool(readings & known[kind])
+    return any(
+        (month, day) == (known_month, known_day) and (not year or not known_year or year == known_year)
+        for year, month, day in readings
+        for known_year, known_month, known_day in known["date"]
+    )
+
+
+def _calendar_day(value: Any) -> date | None:
+    """The day an edition label or an ISO timestamp starts with, if any."""
+    try:
+        return date.fromisoformat(str(value or "")[:10])
+    except ValueError:
+        return None
+
+
+def _story_text(stories: Iterable[dict[str, Any]]) -> str:
+    """Headlines, summaries and feed names of every article clustered into the stories."""
+    text = " ".join(
+        f"{story.get('title', '')} {story.get('summary', '')} "
+        + " ".join(str(extra) for extra in story.get("sources", []))
+        + " "
+        + " ".join(f"{item.get('title', '')} {item.get('summary', '')}" for item in other_coverage(story))
+        for story in stories
+    )
+    return unicodedata.normalize("NFC", text)
+
+
 def validate_script(
     text: str,
     show: dict[str, Any],
     sources: dict[int, dict[str, Any]],
     strict: bool = False,
+    edition: str | None = None,
 ) -> dict[str, Any]:
+    """Errors and warnings for a script.
+
+    `edition` is the one the caller resolved, for a script without it in the frontmatter:
+    its date is always a valid one to say.
+    """
     meta, blocks = parse_script(text, show["hosts"])
     errors: list[str] = []
     warnings: list[str] = []
@@ -1738,6 +2035,18 @@ def validate_script(
     speakers_seen: set[str] = set()
     words = 0
     check_runs = len(show["hosts"]) > 1
+    language = show_language(show["show"]["language"])
+    languages = [language] if language else []
+    edition_day = _calendar_day(meta.get("edition") or edition)
+    spoken = " ".join(line["text"] for block in blocks for line in block["lines"])
+    own_names = [show["show"]["title"], *(host["name"] for host in show["hosts"])]
+    ignored = STOPWORDS | COMMON_NAMES | COMMON_CAPITALS
+    ignored |= {word for name in own_names for word in _plain_words(name)}
+    for name in show["scoring"]["known_names"]:
+        ignored |= {strip_accents(fold(word)) for word in NAME_RE.findall(name)} | set(_plain_words(name))
+    # A word the script also writes in lower case is vocabulary ("the Internet").
+    ignored |= {strip_accents(fold(word)) for word in WORD_RE.findall(spoken) if word.islower()}
+    every_cited = sorted({number for block in blocks for number in block["sources"] if number in sources})
     if not blocks:
         errors.append("the script has no blocks: each one starts with `## 01 · Title`")
     for index, block in enumerate(blocks, 1):
@@ -1778,19 +2087,42 @@ def validate_script(
             else:
                 used.add(source_id)
         # Every article clustered into a cited story counts: the brief shows them all.
-        corpus = " ".join(
-            f"{story.get('title', '')} {story.get('summary', '')} "
-            + " ".join(str(extra) for extra in story.get("sources", []))
-            + " "
-            + " ".join(f"{item.get('title', '')} {item.get('summary', '')}" for item in other_coverage(story))
-            for story in (sources[source_id] for source_id in block["sources"] if source_id in sources)
-        )
-        body = " ".join(line["text"] for line in block["lines"])
-        for token, unit in extract_figures(body):
+        cited = [sources[source_id] for source_id in block["sources"] if source_id in sources]
+        corpus = _story_text(cited)
+        # An opening or a closing cites nothing but names what the episode covers.
+        context = cited or [sources[number] for number in every_cited]
+        context_text = _story_text(context) if context is not cited else corpus
+        # The brief gives the date of every article, so "on Tuesday" can come from there.
+        days = [_calendar_day(item.get("ts")) for story in context for item in (story, *other_coverage(story))]
+        dates = known_dates(context_text, [day for day in (edition_day, *days) if day])
+        figures: list[str] = []
+        quotes: list[str] = []
+        names: list[str] = []
+        unknown_dates: list[str] = []
+        for line in block["lines"]:
+            spoken_line = unicodedata.normalize("NFC", line["text"])
+            quoted = _quote_spans(spoken_line)
+            quotes += [quote for _, _, quote in quoted if not quote_supported(quote, context_text)]
+            names += unsupported_names(spoken_line, context_text, language, ignored)
+            undated = spoken_line
+            for start, end, kind, readings in find_dates(spoken_line, languages):
+                # The day of a date is not a figure.
+                undated = undated[:start] + " " * (end - start) + undated[end:]
+                in_quote = any(left <= start < right for left, right, _ in quoted)
+                if not in_quote and not date_supported(kind, readings, dates):
+                    unknown_dates.append(spoken_line[start:end])
+            figures.append(undated)
+        for token, unit in extract_figures(" ".join(figures)):
             if not figure_supported(token, unit, corpus):
                 warnings.append(
                     f"block {index} ({label}): figure `{token}{unit or ''}` is not in the cited summaries"
                 )
+        for kind, claims in (("quote", quotes), ("name", names), ("date", unknown_dates)):
+            for claim in dict.fromkeys(claims):
+                if kind == "name" and any(f" {claim} " in f" {other} " for other in claims if other != claim):
+                    continue  # `Altman`, when `Sam Altman` is already listed
+                shown = claim if len(claim) <= 80 else claim[:79].rstrip() + "…"
+                warnings.append(f"block {index} ({label}): {kind} `{shown}` is not in the cited summaries")
     for host in show["hosts"]:
         if host["name"] not in speakers_seen:
             errors.append(f"the script has no line for {host['name']}")

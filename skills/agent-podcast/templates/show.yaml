@@ -97,6 +97,8 @@ scoring:
   #   - name: product-launch
   #     words: ["product name", "model number"]
   #     max: 1
+  # Names `check` accepts without finding them in the cited stories (no effect on scores).
+  known_names: []
 
 audio:
   # edge (free, no key) | openai | elevenlabs | gemini | command

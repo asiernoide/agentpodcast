@@ -555,6 +555,7 @@ def command_check(args: argparse.Namespace) -> int:
     if not script.exists():
         raise ConfigError(f"script not found: {script}")
     text = script.read_text(encoding=TEXT_ENCODING)
+    edition = args.edition
     if args.sources:
         payload = json.loads(Path(args.sources).read_text(encoding=TEXT_ENCODING))
         sources = {int(key): value for key, value in payload.items()}
@@ -565,7 +566,7 @@ def command_check(args: argparse.Namespace) -> int:
             or latest_edition(home)
         )
         sources = load_source_map(home / DATA_DIR / edition)
-    report = validate_script(text, show, sources, strict=args.strict)
+    report = validate_script(text, show, sources, strict=args.strict, edition=edition)
 
     say(f"Script: {script}")
     say(

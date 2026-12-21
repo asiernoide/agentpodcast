@@ -37,7 +37,7 @@ Two hosts, free Edge TTS voices. Made from real tech, AI and science news, writt
 - Watches RSS/Atom feeds and GitHub releases.
 - Scores, deduplicates and selects stories with fixed rules: no model call per item.
 - Builds a dossier with summaries, links and the exact script format.
-- Checks the script: structure, speakers, sources, length, and flags every figure that is not in the cited stories.
+- Checks the script: structure, speakers, sources, length, and flags figures, quotes, names and dates that are not in the cited stories.
 - Renders an mp3 with per-host voices, loudness normalisation and ID3 tags.
 - Hands the files back to the agent, which delivers them with its own messaging tool.
 

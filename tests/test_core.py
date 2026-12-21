@@ -687,6 +687,163 @@ def test_grounded_figure_passes():
 
 
 # --------------------------------------------------------------------------- #
+# Quotes, names and dates
+# --------------------------------------------------------------------------- #
+def flagged(line, summary, language="en", kind=None, sources="1", ts=None, **overrides):
+    """What `check` flags in one line, as (kind, text), for a single cited story."""
+    show = make_show(show={"language": language, "target_words": 0}, **overrides)
+    text = script(f"## 01 · Hello\nANA: {line}\nBO: Ok.\n[Sources: {sources}]\n")
+    story = {"title": "A story", "summary": summary, "ts": ts, "url": "https://example.com/story"}
+    report = core.validate_script(text, show, {1: story})
+    assert report["errors"] == []
+    found = [
+        (warning.split(": ", 1)[1].split(" `")[0], warning.split("`")[1]) for warning in report["warnings"]
+    ]
+    return [value for name, value in found if name == kind] if kind else found
+
+
+def test_an_invented_quote_name_or_date_is_a_warning_and_strict_fails():
+    text = script(
+        '## 01 · Hello\nANA: On March 3, John Smith said "we are done".\nBO: Wow.\n[Sources: 1]\n'
+    )
+    report = core.validate_script(text, make_show(), sources_map("The company closed."))
+    assert report["ok"] is True
+    for claim in ("quote `we are done`", "name `John Smith`", "date `March 3`"):
+        assert any(claim in warning for warning in report["warnings"])
+    # The day belongs to the date, and is not reported again as a figure.
+    assert not any("figure" in warning for warning in report["warnings"])
+    assert core.validate_script(text, make_show(), sources_map("It closed."), strict=True)["ok"] is False
+
+
+@pytest.mark.parametrize(
+    "line, summary",
+    [
+        ('He said "were ready, to GO".', "“Were ready to go!”, he said."),
+        ("Dijo que «es un dia historico».", "\"Es un día histórico\", dijo."),
+        ('He said "we will ... win this".', "He said: we will fight on and win this."),
+        ("Er sagte „das ist gut“.", "Das ist gut, sagte er."),
+        ("Il dit « on verra ».", "On verra, dit-il."),
+        ("「安全が第一」と述べた。", "社長は安全が、第一と述べた。"),
+        ('a 15" screen and a 17" one', "Screens of 15 and 17 inches."),
+    ],
+)
+def test_quotes_in_the_cited_text_pass(line, summary):
+    assert flagged(line, summary, kind="quote") == []
+
+
+@pytest.mark.parametrize(
+    "line, summary, quote",
+    [
+        ('He said "we will win".', "He said we will not win.", "we will win"),
+        ('He said "art".', "The start of the party.", "art"),
+        ("Dijo «nunca más».", "Dijo que no.", "nunca más"),
+        ("「速度が第一」と述べた。", "安全が第一と述べた。", "速度が第一"),
+    ],
+)
+def test_quotes_not_in_the_cited_text_are_flagged(line, summary, quote):
+    assert flagged(line, summary, kind="quote") == [quote]
+
+
+@pytest.mark.parametrize(
+    "line, language",
+    [
+        ("Remarkable. Everyone agrees! Will it last? Maybe: Nobody knows… Really.", "en"),
+        ("I'm told the CEO of an AI firm in the US met the President.", "en"),
+        ("Thanks, Bo. You are listening to Test Show with Ana.", "en"),
+        ("The Internet is just the internet.", "en"),
+        ("Pues sí. ¿Quién lo diría? Y claro, ¡Vaya día! El Gobierno de Estados Unidos calla.", "es"),
+        ("Die Kanzlerin sprach im Bundestag über die Wirtschaft.", "de"),
+        ("今日は新しいニュースです。", "ja"),
+        ("The NVIDIA chip, two iPhones and Altman's plan for Málaga.", "en"),
+    ],
+)
+def test_capitals_that_are_not_new_names_pass(line, language):
+    summary = "Nvidia sells chips. Sam Altman bought an iPhone in Malaga."
+    assert flagged(line, summary, language) == []
+
+
+@pytest.mark.parametrize(
+    "line, language, names",
+    [
+        ("Then Mr. Jones met Sam Altman and John O'Brien.", "en", ["Jones", "John O'Brien"]),
+        ("Later Tim Altman resigned.", "en", ["Tim"]),
+        ("OpenAI said so.", "en", ["OpenAI"]),
+        ("GPT-7 follows GPT-6.", "en", ["GPT-7"]),
+        ("Lo dijo Pedro Sánchez. Y Sánchez insistió.", "es", ["Pedro Sánchez"]),
+        ("Die Kanzlerin traf OpenAI im Bundestag.", "de", ["OpenAI"]),
+        ("今日はGoogleの話です。", "ja", ["Google"]),
+    ],
+)
+def test_names_not_in_the_cited_text_are_flagged(line, language, names):
+    assert flagged(line, "Sam Altman presented GPT-6.", language, kind="name") == names
+
+
+def test_known_names_are_accepted():
+    line = "We asked Marta Ruiz and tried GPT-7 in Londres."
+    known = {"known_names": ["Marta Ruiz", "GPT-7", "londres"]}
+    assert flagged(line, "Nothing.", scoring=known) == []
+    assert "scoring.known_names" not in " ".join(core.unknown_keys({"scoring": known}, {}))
+    with pytest.raises(core.ConfigError, match="scoring.known_names"):
+        make_show(scoring={"known_names": "Marta"})
+
+
+@pytest.mark.parametrize(
+    "line, language, summary",
+    [
+        ("It opens on the 3rd of December.", "en", "Opening: Dec. 3."),
+        ("It opens on December 3, 2026.", "en", "Opens 2026-12-03."),
+        ("Abre el 3 de diciembre, jueves.", "es", "It opens on Thursday, December 3."),
+        ("Abre em 3 de março, na terça-feira.", "pt", "Opens Tuesday 3 March."),
+        ("Er kommt am 3. März.", "de", "He arrives on 3 March 2027."),
+        ("It opens on 3/12/2026.", "en", "Opens on December 3."),
+        ("It opens in December.", "en", "Opens on December 3."),
+        # The edition is 2026-11-25, a Wednesday; the article is from Monday the 23rd.
+        ("It is Wednesday, November 25.", "en", "Nothing."),
+        ("They said so on Monday, 23 November.", "en", "Nothing."),
+        # Not dates.
+        ("May I ask? March on. It may march in august company.", "en", "Nothing."),
+        ("Canta Plácido Domingo.", "es", "Plácido Domingo canta."),
+    ],
+)
+def test_dates_in_the_cited_text_or_of_the_edition_pass(line, language, summary):
+    assert flagged(line, summary, language, ts="2026-11-23T10:00:00+00:00") == []
+
+
+@pytest.mark.parametrize(
+    "line, language, dates",
+    [
+        ("It opens on December 4.", "en", ["December 4"]),
+        ("It opened on December 3, 2024.", "en", ["December 3, 2024"]),
+        ("It opens on Friday, in June.", "en", ["Friday", "June"]),
+        ("Abre el viernes 4 de diciembre.", "es", ["viernes", "4 de diciembre"]),
+        ("It opens on 2026-12-04.", "en", ["2026-12-04"]),
+    ],
+)
+def test_dates_not_in_the_cited_text_are_flagged(line, language, dates):
+    assert flagged(line, "It opens on December 3, 2026.", language, kind="date") == dates
+
+
+def test_a_block_that_cites_nothing_is_compared_with_every_cited_story():
+    text = script(
+        "## 01 · Opening\nANA: Today we have Nvidia and then Intel.\n[Sources: -]\n\n"
+        "## 02 · Chips\nBO: A new chip.\n[Sources: 1]\n"
+    )
+    report = core.validate_script(text, make_show(), sources_map("Nvidia has a new chip."))
+    names = [warning for warning in report["warnings"] if "name `" in warning]
+    assert len(names) == 1 and "`Intel`" in names[0]
+
+
+def test_check_takes_the_edition_date_from_the_folder(home, capsys):
+    path = home / "data" / "2026-11-25" / "script.md"
+    path.write_text(
+        "---\nsubtitle: A title\n---\n\n## 01 · Hello\nANA: It is November 25.\nBO: Yes.\n[Sources: 1]\n",
+        encoding="utf-8",
+    )
+    assert agentpodcast.main(["check", str(path), "--home", str(home)]) == 0
+    assert "date `" not in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- #
 # Numbers
 # --------------------------------------------------------------------------- #
 def test_numeric_parsing_handles_locales():

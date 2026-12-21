@@ -48,6 +48,7 @@ Warnings do not stop the render, but read them:
 - fewer or more words than the target (below 60% or above 150%);
 - three or more lines in a row by the same host, inside one block (not checked when the show has one host);
 - a figure that does not appear in the articles of the stories cited by its block (every article clustered into a story counts);
+- a quote, a name or a date that does not appear in those articles (see [Quotes, names and dates](#quotes-names-and-dates));
 - a missing or long subtitle.
 
 `check` also lists the stories in the brief that the script never cites. That is information, not a warning: most episodes leave some out.
@@ -65,6 +66,22 @@ Units are compared too:
 - A plain number is supported by the same value, or by the same number with a unit. The unit words above are English, so a script that says "10 por ciento" or "5 millones" is checked as `10` and `5`, and is found in "10%" or "5 million".
 
 A warning means the figure is not in the cited text; open the link and either verify it or remove it. The check is a safety net, not proof: a figure can appear in a summary and still be used wrongly.
+
+## Quotes, names and dates
+
+Checked against the same text as the figures. A block with `[Sources: -]`, such as the opening, is compared with every story the script cites.
+
+- **Quotes:** text between `"..."`, `“...”`, `„...“`, `«...»` or `「...」`. The cited text must have the same words in the same order; case, accents and punctuation do not count. In a quote cut with `...`, each part must be there.
+- **Names:** capitalised words that do not open a sentence, plus words that are names wherever they stand: a capital inside (`OpenAI`, `iPhone`) or a numbered identifier (`GPT-6`). Each word counts: if the source only says `Altman`, a script with `Sam Altman` is flagged for `Sam`. Host names, the show title, two-letter capitals (`AI`, `EU`), common institutions (`Congress`) and words the script also writes in lower case are skipped. List the names your show uses all the time in `scoring.known_names`.
+- **Dates:** a day and month, a month or a weekday. The edition date and the publication date of the cited articles are always valid, and so is their weekday. `Nov. 25`, `25 November`, `25 de noviembre` and `2026-11-25` are the same date.
+
+What to expect:
+
+- The feed often carries only a summary, so a true name from the full article is flagged too. Open the link and verify it.
+- A translated quote never matches, and neither does a name written differently in the show language (`Londres` for `London`).
+- A plain name that opens a sentence (`Nvidia said...`) is not checked.
+- Months and weekdays are recognised in English, Spanish, French, German, Italian and Portuguese, in the language of `show.language`. In other languages only numeric dates are checked.
+- German capitalises every noun, so there only names with a capital inside or a number are checked. In scripts without capitals, only the names written in Latin letters.
 
 ## Length
 

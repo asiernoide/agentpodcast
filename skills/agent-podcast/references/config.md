@@ -84,6 +84,7 @@ A feed whose topic is not declared still works, but its stories get weight `0.5`
 | `penalties` | empty | List of `{words: [...], factor: 0.2}`. Factors multiply. |
 | `vetoes` | empty | Words that drop a story entirely. |
 | `families` | empty | `{name, words, max}`: cap how many stories about one subject enter an edition (`max` defaults to 1). |
+| `known_names` | empty | Names `check` never flags as missing from the cited stories: regular guests, sections, places your show writes in its own language. Does not affect the score. |
 
 Entries without a reliable date are dropped (see `docs/selection.md` in the repository).
 
