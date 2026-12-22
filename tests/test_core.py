@@ -778,13 +778,21 @@ def test_names_not_in_the_cited_text_are_flagged(line, language, names):
     assert flagged(line, "Sam Altman presented GPT-6.", language, kind="name") == names
 
 
-def test_known_names_are_accepted():
-    line = "We asked Marta Ruiz and tried GPT-7 in Londres."
-    known = {"known_names": ["Marta Ruiz", "GPT-7", "londres"]}
-    assert flagged(line, "Nothing.", scoring=known) == []
-    assert "scoring.known_names" not in " ".join(core.unknown_keys({"scoring": known}, {}))
-    with pytest.raises(core.ConfigError, match="scoring.known_names"):
-        make_show(scoring={"known_names": "Marta"})
+def test_names_in_the_description_of_the_show_are_accepted():
+    show = make_show(
+        show={"language": "es", "target_words": 0, "style": "Cerramos con El Rincón Friki y Marta Ruiz."},
+        hosts=[{"name": "Ana", "voice": "v", "brief": "Le llaman Trueno."}, {"name": "Bo", "voice": "v"}],
+    )
+    line = "Y ahora El Rincón Friki, con Marta Ruiz. Gracias, Trueno. Hoy, Cerramos y Nokia."
+    text = script(f"## 01 · Hola\nANA: {line}\nBO: Ok.\n[Sources: 1]\n")
+    warnings = core.validate_script(text, show, sources_map("Nada."))["warnings"]
+    assert [warning.split("`")[1] for warning in warnings] == ["Nokia"]
+
+
+def test_opinions_never_warn_and_facts_in_an_aside_do():
+    summary = "Nvidia exports chips."
+    assert flagged("Honestly, I hate it. It reminds me of when my old phone broke.", summary) == []
+    assert flagged("It reminds me of when Nokia ruled the world.", summary) == [("name", "Nokia")]
 
 
 @pytest.mark.parametrize(

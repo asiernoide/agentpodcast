@@ -107,7 +107,7 @@ sequenceDiagram
     loop until no errors
         A->>E: check script.md
         E-->>A: errors and warnings
-        A->>A: fix errors, verify or drop flagged claims
+        A->>A: fix errors, verify flagged claims
     end
     A->>E: render script.md
     E->>E: validate again

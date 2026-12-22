@@ -145,7 +145,7 @@ SHOW_KEYS: dict[str, set[str] | None] = {
     "scoring": {
         "impact_words", "impact_step", "impact_cap", "interest_step", "interest_cap",
         "corroboration_step", "corroboration_cap", "penalties", "vetoes",
-        "families", "known_names",
+        "families",
     },
     "audio": {
         "provider", "model", "api_key_env", "base_url", "voice_settings", "command",
@@ -438,7 +438,6 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
         "penalties": penalties,
         "families": families,
         "vetoes": _as_words(scoring_raw.get("vetoes"), "scoring.vetoes"),
-        "known_names": _as_words(scoring_raw.get("known_names"), "scoring.known_names"),
     }
 
     audio_raw = data.get("audio") or {}
@@ -1424,6 +1423,8 @@ def render_brief(
         "for blocks that cite nothing (opening, closing).",
         "- Every number in the script must appear in the summary of a source cited in that block. "
         "If a figure is not there, verify it yourself or leave it out.",
+        "- Opinions and asides are welcome when they fit the show. A fact in them (a name, a date, "
+        "a figure) must still be true: confirm it, or say it without the detail.",
         "- Do not invent names, quotes, dates or figures. Do not turn the episode into ad copy.",
         "- When a name, quote or date is written differently in the source because you translated it, "
         "add the original, copied from the source, before the sources line: "
@@ -2082,8 +2083,14 @@ def validate_script(
     own_names = [show["show"]["title"], *(host["name"] for host in show["hosts"])]
     ignored = STOPWORDS | COMMON_NAMES | COMMON_CAPITALS
     ignored |= {word for name in own_names for word in _plain_words(name)}
-    for name in show["scoring"]["known_names"]:
-        ignored |= _name_words(name)
+    # Sections, guests and nicknames come from how the user describes the show.
+    described = " ".join([show["show"]["style"], *(host["brief"] for host in show["hosts"])])
+    ignored |= {
+        plain
+        for word in NAME_RE.findall(unicodedata.normalize("NFC", described))
+        if any(char.isupper() for char in word)
+        for plain in _name_words(word)
+    }
     # A word the script also writes in lower case is vocabulary ("the Internet").
     ignored |= {strip_accents(fold(word)) for word in WORD_RE.findall(spoken) if word.islower()}
     every_cited = sorted({number for block in blocks for number in block["sources"] if number in sources})

@@ -16,7 +16,8 @@ show:
   timezone: UTC
   # Rough length of the script. 1500 words is about 10 minutes at 150 wpm.
   target_words: 1500
-  # Free-form editorial brief for the writer. Say what the show sounds like.
+  # Free-form editorial brief for the writer. Say what the show sounds like, and name
+  # its sections and regular guests: `check` accepts the names written here.
   style: "Two hosts, plain language, no filler. Explain why each story matters."
 
 edition:
@@ -97,8 +98,6 @@ scoring:
   #   - name: product-launch
   #     words: ["product name", "model number"]
   #     max: 1
-  # Names `check` accepts without finding them in the cited stories (no effect on scores).
-  known_names: []
 
 audio:
   # edge (free, no key) | openai | elevenlabs | gemini | command

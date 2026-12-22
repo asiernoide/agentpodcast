@@ -66,20 +66,21 @@ Units are compared too:
 - A figure with a scale needs the same value: `3.8 million` is supported by "3,800,000" or "3.8m", not by "3.8 points" or "3,800".
 - A plain number is supported by the same value, or by the same number with a unit. The unit words above are English, so a script that says "10 por ciento" or "5 millones" is checked as `10` and `5`, and is found in "10%" or "5 million".
 
-A warning means the figure is not in the cited text; open the link and either verify it or remove it. The check is a safety net, not proof: a figure can appear in a summary and still be used wrongly.
+A warning means the figure is not in the cited text; open the link and verify it, and remove it only if you cannot. The check is a safety net, not proof: a figure can appear in a summary and still be used wrongly.
 
 ## Quotes, names and dates
 
 Checked against the same text as the figures. A block with `[Sources: -]`, such as the opening, is compared with every story the script cites.
 
 - **Quotes:** text between `"..."`, `“...”`, `„...“`, `«...»` or `「...」`. The cited text must have the same words in the same order; case, accents and punctuation do not count. In a quote cut with `...`, each part must be there.
-- **Names:** capitalised words that do not open a sentence, plus words that are names wherever they stand: a capital inside (`OpenAI`, `iPhone`) or a numbered identifier (`GPT-6`). Each word counts: if the source only says `Altman`, a script with `Sam Altman` is flagged for `Sam`. Host names, the show title, two-letter capitals (`AI`, `EU`), common institutions (`Congress`) and words the script also writes in lower case are skipped. List the names your show uses all the time in `scoring.known_names`.
+- **Names:** capitalised words that do not open a sentence, plus words that are names wherever they stand: a capital inside (`OpenAI`, `iPhone`) or a numbered identifier (`GPT-6`). Each word counts: if the source only says `Altman`, a script with `Sam Altman` is flagged for `Sam`. Host names, the show title, two-letter capitals (`AI`, `EU`), common institutions (`Congress`) and words the script also writes in lower case are skipped. So are the names in `show.style` and in each host's `brief`: describe your sections and regular guests there.
 - **Dates:** a day and month, a month or a weekday. The edition date and the publication date of the cited articles are always valid, and so is their weekday. `Nov. 25`, `25 November`, `25 de noviembre` and `2026-11-25` are the same date.
 
 What to expect:
 
 - The feed often carries only a summary, so a true name from the full article is flagged too. Open the link and verify it.
 - A translated quote or name (`Londres` for `London`) only passes with its original: see [Translations](#translations).
+- Opinions and asides are checked like the rest: `check` cannot tell them from the news. Plain talk never warns; a name, figure or date from outside the story does. Confirm that it is true and keep it: a warning is not a reason to cut a good line, and a script does not need zero warnings.
 - A plain name that opens a sentence (`Nvidia said...`) is not checked.
 - Months and weekdays are recognised in English, Spanish, French, German, Italian and Portuguese, in the language of `show.language`. In other languages only numeric dates are checked. For a source in another language, give the original of the date.
 - German capitalises every noun, so there only names with a capital inside or a number are checked. In scripts without capitals, only the names written in Latin letters.
@@ -97,7 +98,6 @@ HOST: La Junta de Paz se reunió en Londres. «No he terminado», dijo su portav
 - Left, as the script says it; right, copied from the source, in whatever language and script it is (`Xi Jinping = 習近平`). Separate pairs with semicolons.
 - `check` looks for the right side in the stories the block cites. If it is there, the left side is accepted; if not, it warns. It cannot judge the translation itself.
 - Only what is written differently needs a pair: `Nvidia` is `Nvidia` in both. A story told in your own words needs none for the words, only for its names.
-- A name that comes back in every episode (`Londres`, `ONU`) can go in `scoring.known_names` instead, once.
 - Figures are not covered: they are compared as numbers.
 
 ## Length

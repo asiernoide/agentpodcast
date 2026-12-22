@@ -23,7 +23,7 @@ Schema version. Keep it at `1`.
 | `language` | string | `en` | Language of everything the agent writes. A BCP-47 tag or a plain name. |
 | `timezone` | string | `UTC` | A note for the agent when it sets the schedule. The engine names editions after the date on the machine's own clock. |
 | `target_words` | integer | `1500` | Target length of the script. About 150 words per minute; in Chinese and Japanese two characters count as one word. |
-| `style` | string | empty | Free-form editorial brief. The best place to define tone, pacing and what to avoid. |
+| `style` | string | empty | Free-form editorial brief. The best place to define tone, pacing and what to avoid, and to name your sections and regular guests: `check` accepts the names written here. |
 
 ### `edition`
 
@@ -53,7 +53,7 @@ One to three hosts. Each one has:
 | `voice` | string | required | Provider voice: an Edge `ShortName` such as `en-GB-SoniaNeural`, an OpenAI or Gemini voice name, an ElevenLabs voice ID, or whatever your `command` expects. |
 | `rate` | string | `+0%` | Speaking rate, e.g. `-5%` or `+8%`. Edge uses it directly; OpenAI and ElevenLabs get it as speed. |
 | `pitch` | string | `+0Hz` | Edge only, e.g. `-12Hz`. |
-| `brief` | string | empty | One line of character notes for the writer. |
+| `brief` | string | empty | One line of character notes for the writer. `check` accepts the names in it, such as a nickname. |
 
 A single host is valid: delete the second block. With one host, `check` does not warn about lines in a row.
 
@@ -84,7 +84,6 @@ A feed whose topic is not declared still works, but its stories get weight `0.5`
 | `penalties` | empty | List of `{words: [...], factor: 0.2}`. Factors multiply. |
 | `vetoes` | empty | Words that drop a story entirely. |
 | `families` | empty | `{name, words, max}`: cap how many stories about one subject enter an edition (`max` defaults to 1). |
-| `known_names` | empty | Names `check` never flags as missing from the cited stories: regular guests, sections, places your show writes in its own language. Does not affect the score. |
 
 Entries without a reliable date are dropped (see `docs/selection.md` in the repository).
 

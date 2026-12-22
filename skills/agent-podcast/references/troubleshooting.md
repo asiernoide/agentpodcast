@@ -40,9 +40,9 @@ Set `audio.model` explicitly. Model names are provider-specific and get retired.
 
 ## `check` complains about a figure, quote, name or date
 
-That is the validator doing its job. The claim is not in the summary of any source cited by that block. Open the link, verify it, and either keep it with confidence or remove it. It is a warning, not a bug.
+That is the validator doing its job. The claim is not in the summary of any source cited by that block. Open the link and verify it: keep it if it is true, remove it only if you cannot confirm it. It is a warning, not a bug, and it does not stop the render.
 
-If it is a translation of what the source says, add the original in a `[Translated: ...]` line (see `script-format.md`). If it keeps flagging a name your show always uses, add it to `scoring.known_names`.
+If it is a translation of what the source says, add the original in a `[Translated: ...]` line (see `script-format.md`). If it is an opinion or an aside that names something outside the story, confirm the fact and keep the line. If it is a section or a regular guest, mention the name in `show.style` or in a host's `brief`, and it is accepted from then on.
 
 ## The episode number is wrong
 
