@@ -73,7 +73,7 @@ A warning means the figure is not in the cited text; open the link and verify it
 Checked against the same text as the figures. A block with `[Sources: -]`, such as the opening, is compared with every story the script cites.
 
 - **Quotes:** text between `"..."`, `“...”`, `„...“`, `«...»` or `「...」`. The cited text must have the same words in the same order; case, accents and punctuation do not count. In a quote cut with `...`, each part must be there.
-- **Names:** capitalised words that do not open a sentence, plus words that are names wherever they stand: a capital inside (`OpenAI`, `iPhone`) or a numbered identifier (`GPT-6`). Each word counts: if the source only says `Altman`, a script with `Sam Altman` is flagged for `Sam`. Host names, the show title, two-letter capitals (`AI`, `EU`), common institutions (`Congress`) and words the script also writes in lower case are skipped. So are the names in `show.style` and in each host's `brief`: describe your sections and regular guests there.
+- **Names:** capitalised words that do not open a sentence, plus words that are names wherever they stand: a capital inside (`OpenAI`, `iPhone`) or a numbered identifier (`GPT-6`). Each word counts: if the source only says `Altman`, a script with `Sam Altman` is flagged for `Sam`. Host names, the show title, two-letter capitals (`AI`, `EU`), common institutions (`Congress`), everyday capitals (`CEO`, `ONG`, `Navidad`) and words the script also writes in lower case are skipped. So are the names in `show.style` and in each host's `brief`: describe your sections and regular guests there.
 - **Dates:** a day and month, a month or a weekday. The edition date and the publication date of the cited articles are always valid, and so is their weekday. `Nov. 25`, `25 November`, `25 de noviembre` and `2026-11-25` are the same date.
 
 What to expect:
@@ -81,6 +81,7 @@ What to expect:
 - The feed often carries only a summary, so a true name from the full article is flagged too. Open the link and verify it.
 - A translated quote or name (`Londres` for `London`) only passes with its original: see [Translations](#translations).
 - Opinions and asides are checked like the rest: `check` cannot tell them from the news. Plain talk never warns; a name, figure or date from outside the story does. Confirm that it is true and keep it: a warning is not a reason to cut a good line, and a script does not need zero warnings.
+- An everyday word written with a capital may still be flagged: only the most common ones are listed, for the same six languages. If it states no fact, ignore the warning.
 - A plain name that opens a sentence (`Nvidia said...`) is not checked.
 - Months and weekdays are recognised in English, Spanish, French, German, Italian and Portuguese, in the language of `show.language`. In other languages only numeric dates are checked. For a source in another language, give the original of the date.
 - German capitalises every noun, so there only names with a capital inside or a number are checked. In scripts without capitals, only the names written in Latin letters.

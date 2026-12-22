@@ -789,6 +789,21 @@ def test_names_in_the_description_of_the_show_are_accepted():
     assert [warning.split("`")[1] for warning in warnings] == ["Nokia"]
 
 
+@pytest.mark.parametrize(
+    "line, language, names",
+    [
+        ("Esta Navidad, sin DNI ni ONG, en Estados Unidos.", "es", []),
+        ("Le jour de Noël, une ONG sans TVA.", "fr", []),
+        ("We rest at Christmas, with two TVs and no VAT.", "en", []),
+        # Another language's word, and acronyms that name someone.
+        ("Lo dijo Noël ayer.", "es", ["Noël"]),
+        ("Lo investigan la SEC y el FBI.", "es", ["SEC", "FBI"]),
+    ],
+)
+def test_everyday_capitals_are_skipped_in_the_show_language(line, language, names):
+    assert flagged(line, "Nothing.", language, kind="name") == names
+
+
 def test_opinions_never_warn_and_facts_in_an_aside_do():
     summary = "Nvidia exports chips."
     assert flagged("Honestly, I hate it. It reminds me of when my old phone broke.", summary) == []

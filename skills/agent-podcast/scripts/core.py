@@ -1772,11 +1772,31 @@ NAME_RE = re.compile(r"[^\W_]+(?:[-.][^\W_]*\d[^\W_]*)*")
 INNER_CAPITAL_RE = re.compile(r"[^\W\d_]*[a-zß-öø-ÿ][A-ZÀ-ÖØ-Þ]")
 HONORIFIC_RE = re.compile(r"\b(?:mr|mrs|ms|dr|dra|sr|sra|st|prof)\.$", re.I)
 # Capitals that are vocabulary, or a country the source calls `US`, not names to verify.
-# Two-letter ones (`AI`, `EU`) are always skipped.
+# Two-letter ones (`AI`, `EU`) are always skipped. These lists only take out the most
+# common false alarms; they are not meant to be complete, because the agent dismisses the
+# rest at a glance. Leave out words that are also a name in the news (`SMIC`, `Reyes`).
 COMMON_CAPITALS = {
-    "ceo", "cfo", "cto", "coo", "phd", "api", "cpu", "gpu", "ram", "ssd", "usb", "pdf", "sms",
-    "faq", "diy", "dna", "adn", "rna", "arn", "gdp", "pib", "gps", "led", "llm", "ok",
-    "united", "states", "unidos",
+    "ceo", "cfo", "cto", "coo", "phd", "vip", "api", "cpu", "gpu", "ram", "ssd", "usb", "pdf",
+    "gif", "sms", "pin", "faq", "diy", "gps", "led", "llm", "ok", "tv", "pc", "dj",
+    "dna", "rna", "hiv", "ufo", "halloween", "united", "states",
+}
+# Only the list of the show language is used: `Noël` is Christmas in French and a person
+# elsewhere. German needs none, since its plain capitals are not checked.
+LANGUAGE_CAPITALS = {
+    "en": {"christmas", "xmas", "easter", "thanksgiving", "god", "bible", "aids", "gdp", "ngo", "vat", "atm"},
+    "es": {
+        "navidad", "nochebuena", "nochevieja", "pascua", "dios", "biblia", "unidos",
+        "adn", "arn", "pib", "ong", "dni", "nif", "iva", "irpf", "itv", "sida", "vih", "ovni",
+    },
+    "fr": {"noel", "paques", "dieu", "bible", "adn", "arn", "pib", "ong", "tva", "sida", "vih", "ovni"},
+    "it": {
+        "natale", "capodanno", "pasqua", "ferragosto", "dio", "bibbia", "uniti",
+        "pil", "ong", "iva", "aids",
+    },
+    "pt": {
+        "natal", "reveillon", "pascoa", "carnaval", "deus", "biblia", "unidos",
+        "pib", "ong", "iva", "cpf", "cnpj", "aids", "sida", "vih", "ovni",
+    },
 }
 
 LANGUAGE_NAMES = {
@@ -2081,7 +2101,7 @@ def validate_script(
     edition_day = _calendar_day(meta.get("edition") or edition)
     spoken = " ".join(line["text"] for block in blocks for line in block["lines"])
     own_names = [show["show"]["title"], *(host["name"] for host in show["hosts"])]
-    ignored = STOPWORDS | COMMON_NAMES | COMMON_CAPITALS
+    ignored = STOPWORDS | COMMON_NAMES | COMMON_CAPITALS | LANGUAGE_CAPITALS.get(language, set())
     ignored |= {word for name in own_names for word in _plain_words(name)}
     # Sections, guests and nicknames come from how the user describes the show.
     described = " ".join([show["show"]["style"], *(host["brief"] for host in show["hosts"])])

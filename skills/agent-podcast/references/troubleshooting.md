@@ -42,7 +42,7 @@ Set `audio.model` explicitly. Model names are provider-specific and get retired.
 
 That is the validator doing its job. The claim is not in the summary of any source cited by that block. Open the link and verify it: keep it if it is true, remove it only if you cannot confirm it. It is a warning, not a bug, and it does not stop the render.
 
-If it is a translation of what the source says, add the original in a `[Translated: ...]` line (see `script-format.md`). If it is an opinion or an aside that names something outside the story, confirm the fact and keep the line. If it is a section or a regular guest, mention the name in `show.style` or in a host's `brief`, and it is accepted from then on.
+If it is a translation of what the source says, add the original in a `[Translated: ...]` line (see `script-format.md`). If it is an everyday word with a capital (a common acronym, a holiday), ignore the warning. If it is an opinion or an aside that names something outside the story, confirm the fact and keep the line. If it is a section or a regular guest, mention the name in `show.style` or in a host's `brief`, and it is accepted from then on.
 
 ## The episode number is wrong
 
