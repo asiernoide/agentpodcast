@@ -42,7 +42,7 @@ Set `audio.model` explicitly. Model names are provider-specific and get retired.
 
 That is the validator doing its job. The claim is not in the summary of any source cited by that block. Open the link, verify it, and either keep it with confidence or remove it. It is a warning, not a bug.
 
-If it keeps flagging a name your show always uses, add it to `scoring.known_names`.
+If it is a translation of what the source says, add the original in a `[Translated: ...]` line (see `script-format.md`). If it keeps flagging a name your show always uses, add it to `scoring.known_names`.
 
 ## The episode number is wrong
 

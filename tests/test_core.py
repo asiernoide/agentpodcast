@@ -823,6 +823,60 @@ def test_dates_not_in_the_cited_text_are_flagged(line, language, dates):
     assert flagged(line, "It opens on December 3, 2026.", language, kind="date") == dates
 
 
+def translated(line, pairs, summary, language="es"):
+    """The warnings for one spoken line followed by a `[Translated: ...]` line."""
+    show = make_show(show={"language": language, "target_words": 0})
+    text = script(f"## 01 · Hola\nANA: {line}\nBO: Ok.\n[Translated: {pairs}]\n[Sources: 1]\n")
+    report = core.validate_script(text, show, sources_map(summary))
+    assert report["errors"] == []
+    return [warning.split(": ", 1)[1] for warning in report["warnings"]]
+
+
+@pytest.mark.parametrize(
+    "line, pairs, summary",
+    [
+        ("Hoy, la Junta de Paz en Londres.", "Junta de Paz = Board of Peace; Londres = London", "The Board of Peace met in London."),
+        ("Dijo «no he terminado; sigo».", "«no he terminado; sigo» = \"I'm not done; I go on\"", "“I’m not done; I go on,” she said."),
+        ("Fue el viernes 4 de diciembre.", "viernes 4 de diciembre = vrijdag 4 december", "Het was vrijdag 4 december."),
+        ("Habla Xi Jinping en Londres.", "Xi Jinping = 習近平; Londres = London", "習近平国家主席はLondonで話した。"),
+        ("Fue en Moscú.", "Moscú = Москве", "Встреча прошла в Москве."),
+    ],
+)
+def test_a_translation_with_its_original_in_the_source_passes(line, pairs, summary):
+    assert translated(line, pairs, summary) == []
+
+
+def test_a_translation_without_its_original_in_the_source_is_one_warning():
+    warnings = translated("Lo dijo Helen Clark en Londres.", "Helen Clark = Helen Clark; Londres = London", "It was in London.")
+    assert warnings == [
+        "original `Helen Clark` of the translation `Helen Clark` is not in the cited summaries"
+    ]
+
+
+def test_a_translation_only_covers_what_it_says():
+    warnings = translated("En Londres, Helen Clark dijo «basta».", "Londres = London", "It was in London.")
+    assert warnings == [
+        "quote `basta` is not in the cited summaries",
+        "name `Helen Clark` is not in the cited summaries",
+    ]
+
+
+def test_an_unreadable_translation_is_a_warning():
+    warnings = translated("Vale.", "Londres; = London; Paz = ...; ;", "It was in London.")
+    assert [warning.split("`")[1] for warning in warnings] == ["Londres", "= London", "Paz = ..."]
+
+
+def test_translations_are_not_spoken_and_add_up():
+    text = (
+        "## 01 · Hola\nANA: En Londres. [Translated: a = b]\n[translated: Londres = London]\n"
+        "[Translated: Paz = Peace]\n[Sources: 1]\n"
+    )
+    _, blocks = core.parse_script(text, make_show()["hosts"])
+    assert blocks[0]["translated"] == [("Londres", "London"), ("Paz", "Peace")]
+    spoken = [part["text"] for part in audio.segments_from_blocks(blocks, {}) if part["kind"] == "line"]
+    assert spoken == ["En Londres."]
+
+
 def test_a_block_that_cites_nothing_is_compared_with_every_cited_story():
     text = script(
         "## 01 · Opening\nANA: Today we have Nvidia and then Intel.\n[Sources: -]\n\n"

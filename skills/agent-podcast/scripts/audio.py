@@ -47,7 +47,7 @@ from core import (
 )
 
 SPACE_RE = re.compile(r"\s+")
-SOURCES_RE = re.compile(r"\[Sources:[^\]]*\]", re.I)
+MARKER_RE = re.compile(r"\[(?:Sources|Translated):[^\]]*\]", re.I)
 PLACEHOLDER_RE = re.compile(r"\{(text|voice|out)\}")
 
 
@@ -90,7 +90,7 @@ def clean_text(text: str, replacements: dict[str, str]) -> str:
     text = text.replace("*", "").replace("_", "")
     text = text.replace("«", "").replace("»", "")
     text = text.replace("…", "...")
-    text = SOURCES_RE.sub("", text)
+    text = MARKER_RE.sub("", text)
     for source, target in sorted(replacements.items(), key=lambda pair: len(pair[0]), reverse=True):
         text = text.replace(source, target)
     return SPACE_RE.sub(" ", text).strip()

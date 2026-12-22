@@ -1425,6 +1425,9 @@ def render_brief(
         "- Every number in the script must appear in the summary of a source cited in that block. "
         "If a figure is not there, verify it yourself or leave it out.",
         "- Do not invent names, quotes, dates or figures. Do not turn the episode into ad copy.",
+        "- When a name, quote or date is written differently in the source because you translated it, "
+        "add the original, copied from the source, before the sources line: "
+        "`[Translated: as you say it = as the source writes it; ...]`. It is not read aloud.",
         "",
         "## Stories available",
         "",
@@ -1526,10 +1529,32 @@ def parse_source_ids(body: str) -> tuple[list[int], list[str]]:
     return ids, bad
 
 
+def parse_translations(body: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """(as said, as the source writes it) pairs of a `[Translated: ...]` line, and the unreadable parts.
+
+    Pairs are separated by semicolons; one inside quotation marks belongs to the quote.
+    """
+    # Same length, so the positions are those of `body`.
+    masked = QUOTE_RE.sub(lambda match: "x" * len(match.group(0)), body)
+    pairs: list[tuple[str, str]] = []
+    bad: list[str] = []
+    for match in re.finditer(r"[^;；]+", masked):
+        part = body[match.start() : match.end()].strip()
+        said, separator, original = (
+            piece.strip() for piece in (part.partition("=") if part else ("", "", ""))
+        )
+        if separator and _plain_words(said) and _plain_words(original):
+            pairs.append((said, original))
+        elif part:
+            bad.append(part)
+    return pairs, bad
+
+
 def parse_script(text: str, hosts: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     meta, body = split_frontmatter(text)
     speakers = {unicodedata.normalize("NFC", host["name"]).casefold(): host["name"] for host in hosts}
     sources_re = re.compile(r"^\[Sources:\s*(?P<body>.*?)\]\s*$", re.I)
+    translated_re = re.compile(r"^\[Translated:\s*(?P<body>.*?)\]\s*$", re.I)
     blocks: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
     for raw_line in body.splitlines():
@@ -1544,6 +1569,7 @@ def parse_script(text: str, hosts: list[dict[str, Any]]) -> tuple[dict[str, Any]
                 "title": line[3:].strip(),
                 "lines": [],
                 "sources": [],
+                "translated": [],
                 "no_sources": False,
                 "raw": [],
             }
@@ -1563,6 +1589,12 @@ def parse_script(text: str, hosts: list[dict[str, Any]]) -> tuple[dict[str, Any]
                 # A second `[Sources: ...]` line in the same block adds to the first.
                 current["sources"] += [number for number in ids if number not in current["sources"]]
                 current.setdefault("bad_sources", []).extend(bad)
+            continue
+        translated_match = translated_re.match(line)
+        if translated_match:
+            pairs, bad = parse_translations(translated_match.group("body"))
+            current["translated"] += pairs
+            current.setdefault("bad_translated", []).extend(bad)
             continue
         current["raw"].append(line)
         label, separator, speech = line.partition(":")
@@ -1727,8 +1759,9 @@ def figure_supported(token: str, unit: str | None, corpus: str) -> bool:
 
 
 # Quotes, names and dates. Like the figure check, these compare the script with the
-# cited text and only warn: they cannot tell a paraphrase or a translation from an
-# invention, so a warning means "verify this", not "this is false".
+# cited text and only warn: a true claim may be missing from a short summary, so a
+# warning means "verify this", not "this is false". What the script translates is checked
+# through its original, given in a `[Translated: ...]` line.
 QUOTE_RE = re.compile(
     r"""(?<!\d)"(?=\S)([^"]+)(?<=\S)"|“([^“”]+)”|„([^„“”]+)[“”]|«([^«»]+)»|「([^「」]+)」"""
 )
@@ -1855,9 +1888,16 @@ def quote_supported(quote: str, corpus: str) -> bool:
     each of its parts. Chinese and Japanese are compared without spaces.
     """
     glue = "" if CJK_CHAR_RE.search(quote) else " "
+    if glue:
+        corpus = CJK_CHAR_RE.sub(" ", corpus)  # a Latin name inside Japanese text
     haystack = glue + glue.join(_plain_words(corpus)) + glue
     parts = (_plain_words(part) for part in ELLIPSIS_RE.split(quote))
     return all(glue + glue.join(words) + glue in haystack for words in parts if words)
+
+
+def _name_words(name: str) -> set[str]:
+    """The words of an accepted name, as `unsupported_names` compares them."""
+    return {strip_accents(fold(word)) for word in NAME_RE.findall(name)} | set(_plain_words(name))
 
 
 def _number_forms(word: str) -> set[str]:
@@ -2043,7 +2083,7 @@ def validate_script(
     ignored = STOPWORDS | COMMON_NAMES | COMMON_CAPITALS
     ignored |= {word for name in own_names for word in _plain_words(name)}
     for name in show["scoring"]["known_names"]:
-        ignored |= {strip_accents(fold(word)) for word in NAME_RE.findall(name)} | set(_plain_words(name))
+        ignored |= _name_words(name)
     # A word the script also writes in lower case is vocabulary ("the Internet").
     ignored |= {strip_accents(fold(word)) for word in WORD_RE.findall(spoken) if word.islower()}
     every_cited = sorted({number for block in blocks for number in block["sources"] if number in sources})
@@ -2094,7 +2134,24 @@ def validate_script(
         context_text = _story_text(context) if context is not cited else corpus
         # The brief gives the date of every article, so "on Tuesday" can come from there.
         days = [_calendar_day(item.get("ts")) for story in context for item in (story, *other_coverage(story))]
-        dates = known_dates(context_text, [day for day in (edition_day, *days) if day])
+        # A translation is accepted as said. When its original is not in the cited text,
+        # that is the one warning to give.
+        translations = [said for said, _ in block["translated"]]
+        accepted = ignored.union(*(_name_words(said) for said in translations))
+        dates = known_dates(
+            " . ".join([context_text, *translations]), [day for day in (edition_day, *days) if day]
+        )
+        for part in block.get("bad_translated", []):
+            warnings.append(
+                f"block {index} ({label}): unreadable translation `{part}`; "
+                "use `[Translated: as said = as in the source; ...]`"
+            )
+        for said, original in block["translated"]:
+            if not quote_supported(original, context_text):
+                warnings.append(
+                    f"block {index} ({label}): original `{original}` of the translation `{said}` "
+                    "is not in the cited summaries"
+                )
         figures: list[str] = []
         quotes: list[str] = []
         names: list[str] = []
@@ -2102,8 +2159,12 @@ def validate_script(
         for line in block["lines"]:
             spoken_line = unicodedata.normalize("NFC", line["text"])
             quoted = _quote_spans(spoken_line)
-            quotes += [quote for _, _, quote in quoted if not quote_supported(quote, context_text)]
-            names += unsupported_names(spoken_line, context_text, language, ignored)
+            quotes += [
+                quote
+                for _, _, quote in quoted
+                if not any(quote_supported(quote, known) for known in (context_text, *translations))
+            ]
+            names += unsupported_names(spoken_line, context_text, language, accepted)
             undated = spoken_line
             for start, end, kind, readings in find_dates(spoken_line, languages):
                 # The day of a date is not a figure.

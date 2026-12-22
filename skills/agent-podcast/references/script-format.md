@@ -30,6 +30,7 @@ HOST: ...
 - Every block ends with `[Sources: 1, 4]`. The numbers are the story ids in `data/<edition>/brief.md`.
 - Ids are separated by commas or spaces, and a range covers every id in it: `[Sources: 2-4]` is 2, 3 and 4. A second `[Sources: ...]` line in the same block adds to the first.
 - A block that cites nothing, such as the opening or the closing, uses `[Sources: -]`.
+- A block that translates names, quotes or dates from its sources gives the originals in a `[Translated: Londres = London; ...]` line. It is not read aloud. See [Translations](#translations).
 - Blank lines are free. Text that does not start with a speaker label is ignored by the renderer; do not rely on it.
 - Do not put markdown emphasis in spoken lines. It is stripped, but it makes the script harder to read.
 
@@ -78,10 +79,26 @@ Checked against the same text as the figures. A block with `[Sources: -]`, such 
 What to expect:
 
 - The feed often carries only a summary, so a true name from the full article is flagged too. Open the link and verify it.
-- A translated quote never matches, and neither does a name written differently in the show language (`Londres` for `London`).
+- A translated quote or name (`Londres` for `London`) only passes with its original: see [Translations](#translations).
 - A plain name that opens a sentence (`Nvidia said...`) is not checked.
-- Months and weekdays are recognised in English, Spanish, French, German, Italian and Portuguese, in the language of `show.language`. In other languages only numeric dates are checked.
+- Months and weekdays are recognised in English, Spanish, French, German, Italian and Portuguese, in the language of `show.language`. In other languages only numeric dates are checked. For a source in another language, give the original of the date.
 - German capitalises every noun, so there only names with a capital inside or a number are checked. In scripts without capitals, only the names written in Latin letters.
+
+## Translations
+
+When the show is in one language and the sources in another, `check` cannot know that `Junta de Paz` is `Board of Peace`. Tell it, in the block that says it:
+
+```markdown
+HOST: La Junta de Paz se reunió en Londres. «No he terminado», dijo su portavoz.
+[Translated: Junta de Paz = Board of Peace; Londres = London; «No he terminado» = "I'm not done"]
+[Sources: 2, 5]
+```
+
+- Left, as the script says it; right, copied from the source, in whatever language and script it is (`Xi Jinping = 習近平`). Separate pairs with semicolons.
+- `check` looks for the right side in the stories the block cites. If it is there, the left side is accepted; if not, it warns. It cannot judge the translation itself.
+- Only what is written differently needs a pair: `Nvidia` is `Nvidia` in both. A story told in your own words needs none for the words, only for its names.
+- A name that comes back in every episode (`Londres`, `ONU`) can go in `scoring.known_names` instead, once.
+- Figures are not covered: they are compared as numbers.
 
 ## Length
 
