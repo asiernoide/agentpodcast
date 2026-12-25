@@ -626,10 +626,22 @@ def strip_accents(text: str) -> str:
     )
 
 
+def _headline_form(text: str) -> str:
+    # Recompose after stripping accents so Hangul syllables stay intact.
+    return unicodedata.normalize("NFC", strip_accents(fold(text)))
+
+
+_HEADLINE_STOPWORDS = {_headline_form(word) for word in STOPWORDS}
+
+
+def _headline_words(normalized: str) -> list[str]:
+    return [word for word in WORD_RE.findall(normalized) if len(word) > 2 and word not in _HEADLINE_STOPWORDS]
+
+
 def tokens(text: str) -> set[str]:
     """Word tokens, with character bigrams for scripts that do not use spaces."""
-    folded = fold(text)
-    words = [word for word in WORD_RE.findall(folded) if len(word) > 2 and word not in STOPWORDS]
+    folded = _headline_form(text)
+    words = _headline_words(folded)
     result = set(words)
     if len(words) < 3:
         compact = SPACE_RE.sub("", folded)
@@ -1264,8 +1276,8 @@ def _article_tokens(title: str, summary: str) -> tuple[set[str], set[str]]:
     headline tokens: `tokens` would fall back to character pairs, which make two
     releases of one project look alike.
     """
-    words = [word for word in WORD_RE.findall(fold(title)) if len(word) > 2 and word not in STOPWORDS]
-    return (tokens(title) if len(words) >= 3 else set()), salient_tokens(f"{title}. {summary}")
+    words = _headline_words(_headline_form(title))
+    return (set(words) if len(words) >= 3 else set()), salient_tokens(f"{title}. {summary}")
 
 
 def _same_story(
