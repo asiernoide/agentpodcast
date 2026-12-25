@@ -21,15 +21,18 @@ from __future__ import annotations
 import argparse
 import asyncio
 import concurrent.futures
+import gzip
 import json
 import math
 import os
 import re
 import shutil
 import socket
+import string
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
 from collections import Counter
@@ -327,7 +330,9 @@ def fetch(url: str, tries: int = 3, timeout: int = 20) -> bytes:
         try:
             request = urllib.request.Request(url, headers={"User-Agent": UA})
             with urllib.request.urlopen(request, timeout=timeout) as response:
-                return response.read()
+                raw = response.read()
+                encoding = (response.headers.get("Content-Encoding") or "").lower()
+            return gzip.decompress(raw) if encoding in {"gzip", "x-gzip"} else raw
         except Exception as exc:  # noqa: BLE001 - retry any network failure
             last = exc
             if attempt + 1 < tries:
@@ -363,6 +368,13 @@ def read_page(response: Any) -> bytes:
     return b"".join(parts)
 
 
+def request_url(url: str) -> str:
+    """The link as it can be sent: letters outside ASCII and spaces are percent-encoded."""
+    parts = urllib.parse.urlsplit(url)
+    path, query = (urllib.parse.quote(part, safe=string.punctuation) for part in (parts.path, parts.query))
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, query, ""))
+
+
 def fetch_article(url: str) -> str:
     """The text of an article page. Raises with a short reason when there is none.
 
@@ -371,7 +383,7 @@ def fetch_article(url: str) -> str:
     """
     if not url.lower().startswith(("http://", "https://")):
         raise RuntimeError("not a web link")
-    request = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html"})
+    request = urllib.request.Request(request_url(url), headers={"User-Agent": UA, "Accept": "text/html"})
     try:
         with urllib.request.urlopen(request, timeout=ARTICLE_TIMEOUT) as response:
             kind = response.headers.get_content_type()
