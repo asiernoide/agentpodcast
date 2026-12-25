@@ -1052,7 +1052,7 @@ def cluster_items(
         item_tokens = tokens(item["title"])
         placed = False
         for cluster in clusters:
-            if item["source_id"] == cluster["source_id"]:
+            if any(item["source_id"] == member["source_id"] for member in cluster["items"]):
                 continue
             if jaccard(item_tokens, cluster["title_tokens"]) >= threshold:
                 cluster["items"].append(item)
