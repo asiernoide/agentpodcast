@@ -1141,6 +1141,35 @@ def test_collect_does_not_reselect_a_story_cited_in_the_last_episode(home, capsy
     assert "#1 Covered story" in out
 
 
+def test_collect_cluster_keeps_two_items_from_the_same_feed_apart(home, monkeypatch):
+    (home / "config" / "sources.yaml").write_text(
+        "sources:\n"
+        "  - {id: a, name: A, url: 'https://example.com/a.xml', topic: news, weight: 3}\n"
+        "  - {id: b, name: B, url: 'https://example.com/b.xml', topic: news}\n",
+        encoding="utf-8",
+    )
+    feeds = {
+        "https://example.com/a.xml": rss([
+            ("Apple launches new cheap laptop computer today", "https://example.com/1", 1, ""),
+        ]),
+        "https://example.com/b.xml": rss([
+            ("Apple launches new cheap laptop computer", "https://example.com/2", 2, ""),
+            ("Apple launches new cheap laptop today", "https://example.com/3", 3, ""),
+        ]),
+    }
+    monkeypatch.setattr(agentpodcast, "fetch", lambda url: feeds[url])
+    args = ["collect", "--home", str(home), "--date", "2026-11-26", "--no-fetch-articles"]
+    assert agentpodcast.main(args) == 0
+    payload = json.loads((home / "data" / "2026-11-26" / "candidates.json").read_text(encoding="utf-8"))
+    assert payload["stats"]["items"] == 3
+    assert [[entry["source_id"] for entry in cluster["items"]] for cluster in payload["clusters"]] == [
+        ["a", "b"], ["b"],
+    ]
+    assert len(payload["selected"]) == 2
+    assert payload["clusters"][0]["corroboration"] > 1.0
+    assert payload["clusters"][1]["corroboration"] == 1.0
+
+
 def test_collecting_a_rendered_edition_again_ignores_its_own_memory(home, monkeypatch):
     stamp = core.iso(datetime.now(timezone.utc) - timedelta(hours=1))
     cited = {"title": "Own story", "url": "https://e.com/own", "items": []}
