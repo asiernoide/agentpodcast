@@ -89,13 +89,28 @@ def require(binary: str) -> str:
     return path
 
 
+_CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def _replacement_pattern(source: str) -> str:
+    left = r"(?<!\w)" if source[0].isalnum() and not _CJK_CHAR_RE.match(source[0]) else ""
+    right = r"(?!\w)" if source[-1].isalnum() and not _CJK_CHAR_RE.match(source[-1]) else ""
+    return f"{left}{re.escape(source)}{right}"
+
+
 def clean_text(text: str, replacements: dict[str, str]) -> str:
     text = text.replace("*", "").replace("_", "")
     text = text.replace("«", "").replace("»", "")
     text = text.replace("…", "...")
     text = SOURCES_RE.sub("", text)
-    for source, target in sorted(replacements.items(), key=lambda pair: len(pair[0]), reverse=True):
-        text = text.replace(source, target)
+    entries = sorted(
+        ((source, target) for source, target in replacements.items() if source),
+        key=lambda pair: len(pair[0]),
+        reverse=True,
+    )
+    if entries:
+        pattern = re.compile("|".join(_replacement_pattern(source) for source, _ in entries))
+        text = pattern.sub(lambda match: replacements[match.group(0)], text)
     return SPACE_RE.sub(" ", text).strip()
 
 

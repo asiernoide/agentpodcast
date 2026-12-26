@@ -114,7 +114,7 @@ The same config, feeds, clock and episode history always give the same selection
 | `line_pause_ms` | `420` | Silence between two lines. |
 | `block_pause_ms` | `1000` | Silence between two blocks. |
 | `loudness` | `-16` | Integrated loudness target in LUFS. |
-| `replacements` | empty | Text substitutions applied before synthesis, for names a voice mispronounces. |
+| `replacements` | empty | Text substitutions applied before synthesis in one pass, longest first, for names a voice mispronounces. Entries starting or ending with a letter or digit match only on a word boundary on that side (scripts written without spaces still match anywhere). |
 
 ### TTS providers
 

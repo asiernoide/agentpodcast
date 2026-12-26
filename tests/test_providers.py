@@ -379,3 +379,21 @@ def test_rate_to_speed():
     assert audio._speed_from_rate("+0%") == pytest.approx(1.0)
     assert audio._speed_from_rate("nonsense") == 1.0
     assert audio._speed_from_rate("+900%") == 4.0
+
+
+def test_clean_text_replacements_respect_word_boundaries_and_single_pass():
+    assert (
+        audio.clean_text(
+            "The US signed the USB deal in CAPITAL letters, says Macron.",
+            {"US": "U S", "API": "A P I", "Mac": "Mak"},
+        )
+        == "The U S signed the USB deal in CAPITAL letters, says Macron."
+    )
+    assert (
+        audio.clean_text("GitHub and Git", {"GitHub": "Git Hub", "Git": "Guit"})
+        == "Git Hub and Guit"
+    )
+    assert (
+        audio.clean_text("東京都と京都", {"京都": "キョウト"})
+        == "東キョウトとキョウト"
+    )
