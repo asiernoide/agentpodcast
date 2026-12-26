@@ -147,6 +147,18 @@ def test_tokens_handle_scripts_without_spaces():
     assert {"人工", "智能", "模型", "发布"} <= result
 
 
+def test_headline_tokens_ignore_accents_and_stopwords():
+    assert core.tokens("New Pokémon game delayed") == core.tokens("New Pokemon game delayed")
+    assert core.tokens("New Poke\u0301mon game delayed") == core.tokens("New Pokemon game delayed")
+    assert core.tokens("Compras nuevas más ofertas") == {"compras", "nuevas", "ofertas"}
+    assert {"오늘의", "뉴스입니다"} <= core.tokens("오늘의 뉴스입니다")
+
+
+def test_headline_memory_ignores_accented_stopwords():
+    # Do not let an accented stop word enable bigrams for a short headline.
+    assert core._article_tokens("más ofertas nuevas", "")[0] == set()
+
+
 def test_word_count_handles_chinese_and_japanese():
     assert core.count_words("Wait — really?") == 2
     assert core.count_words("今日は人工知能のニュースです。") == 7  # 14 characters, punctuation excluded
@@ -1081,6 +1093,33 @@ def test_memory_settings_are_validated():
     for bad in (0, 1.5):
         with pytest.raises(core.ConfigError, match="repeat_penalty"):
             make_show(edition={"repeat_penalty": bad})
+
+
+def test_collect_clusters_headlines_with_or_without_accents(home, monkeypatch):
+    (home / "config" / "sources.yaml").write_text(
+        "sources:\n"
+        "  - id: a\n    name: A\n    url: https://example.com/a.xml\n    topic: news\n    weight: 2\n"
+        "  - id: b\n    name: B\n    url: https://example.com/b.xml\n    topic: news\n"
+        "projects: []\n",
+        encoding="utf-8",
+    )
+    feeds = {
+        "https://example.com/a.xml": rss([
+            ("New Pokémon game delayed", "https://example.com/a-story", 1, "Synthetic A")
+        ]),
+        "https://example.com/b.xml": rss([
+            ("New Pokemon game delayed", "https://example.com/b-story", 1, "Synthetic B")
+        ]),
+    }
+    monkeypatch.setattr(agentpodcast, "fetch", lambda url: feeds[url])
+    assert agentpodcast.main(["collect", "--home", str(home), "--date", "2026-11-26"]) == 0
+    selected = json.loads(
+        (home / "data" / "2026-11-26" / "selected.json").read_text(encoding="utf-8")
+    )["selected"]
+    assert len(selected) == 1
+    assert selected[0]["title"] == "New Pokémon game delayed"
+    assert selected[0]["sources"] == ["A", "B"]
+    assert selected[0]["corroboration"] > 1.0
 
 
 def test_collect_does_not_reselect_a_story_cited_in_the_last_episode(home, capsys, monkeypatch):

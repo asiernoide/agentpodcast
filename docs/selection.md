@@ -80,7 +80,7 @@ Where recency matters inside an anchored window is within one story, not between
 
 ## 3. Cluster
 
-Items from different feeds whose headlines share enough words become one story. Concretely, two headlines join when at least 55% of their significant words are shared (Jaccard similarity, ignoring case, accents and common glue words in several languages), and only across feeds: two items from the same feed are never merged. The story gets a corroboration boost of `corroboration_step` per extra source, up to `corroboration_cap`.
+Items from different feeds whose headlines share enough words become one story. Concretely, two headlines join when at least 55% of their significant words are shared (Jaccard similarity, ignoring case, accents and common glue words in several languages), and only across feeds: two items from the same feed are never merged. Accents are removed from comparison tokens and stop words, not from the displayed headline: for example, `Pokémon` and `Pokemon` match. The story gets a corroboration boost of `corroboration_step` per extra source, up to `corroboration_cap`.
 
 The story keeps its best-scored headline, link and summary. The other articles may carry a later update or another angle, so `brief.md` lists all of them under the story, newest first, with their date, link and summary, and says which one is newest when it is not the headline. The writer decides what to use, after checking that the newest article is about the same thing. The figure check in `check` accepts a figure found in any of the story's articles, since the writer sees them all.
 
