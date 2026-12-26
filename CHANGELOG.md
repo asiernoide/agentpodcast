@@ -29,11 +29,14 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 - When every source is down, `collect` stops with an error and keeps the edition's files, instead of writing an empty selection. `--quiet` still reports failed sources on stderr. (#63)
 - Google News publisher suffixes no longer make unrelated headlines look like the same story. (#47)
 - Clustering compares headline words and stop words without accents, so spelling variants of the same story can be grouped. (#74)
+- Entries of a changelog that share one page and differ only in the `#fragment` are kept apart, instead of all but the first being dropped. (#61)
 - A penalty rule applies its factor once, however many of its words match a story, instead of once per matching word. (#64)
 - Story clustering keeps at most one item from each feed, including feeds added after the first item. (#76)
 - Topics without a quota follow `collect --target`, and a `--target` below 1 or an `--hours` of 0 or less is rejected. (#72)
 - An interrupted render no longer leaves a cut line in the cache for the next render to reuse. (#70)
 - A broken `state/editions.json` stops `collect`, `render` and `state` with an error, and `doctor` reports it, instead of restarting the episode numbers at #1. A byte order mark in the file is accepted. (#59)
+- One malformed link no longer discards its whole feed, and relative links are resolved against the feed URL. (#73)
+- Articles whose link has accents or spaces can be fetched, feeds sent compressed are read, and removing tracking parameters leaves the rest of the link as it was. (#73)
 
 ## [0.3.0] - 2026-11-28
 

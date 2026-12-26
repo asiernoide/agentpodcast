@@ -140,6 +140,40 @@ def test_clean_html_strips_tags_and_entities():
 
 def test_canonical_url_removes_tracking_and_trailing_slash():
     assert core.canonical_url("https://x.com/a/?utm_source=t#frag") == "https://x.com/a"
+    assert core.canonical_url("https://x.com/a/?utm_source=t#frag", keep_fragment=True) == "https://x.com/a#frag"
+
+
+@pytest.mark.parametrize("query", ["12345", "t=%E1", "q=a%20b&empty=&flag"])
+def test_canonical_url_keeps_the_rest_of_the_query_as_written(query):
+    url = f"https://x.com/story.php?{query}"
+    assert core.canonical_url(url) == url
+    assert core.canonical_url(f"{url}&utm_source=t") == url
+    assert core.canonical_url(url.replace("?", "?fbclid=1&")) == url
+
+
+def test_a_malformed_link_only_skips_its_own_entry():
+    raw = rss([("Broken", "http://[bad/2", 1, "x"), ("Good", "https://example.com/a", 1, "x")])
+    items = core.parse_feed(raw, {"id": "s", "name": "S"}, datetime.now(timezone.utc), 36)
+    assert [item["title"] for item in items] == ["Good"]
+
+
+def test_relative_links_are_resolved_against_the_feed_url():
+    now = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
+    links = {"Rooted": "/news/1", "Sibling": "2", "Absolute": "https://other.com/3", "Fragment": "#top"}
+    raw = (
+        '<feed xmlns="http://www.w3.org/2005/Atom">'
+        + "".join(
+            f'<entry><title>{title}</title><link href="{link}"/><updated>2026-11-27T06:00:00Z</updated></entry>'
+            for title, link in links.items()
+        )
+        + "</feed>"
+    ).encode("utf-8")
+    source = {"id": "s", "name": "S", "url": "https://example.com/blog/feed.xml"}
+    assert {item["title"]: item["url"] for item in core.parse_feed(raw, source, now, 36)} == {
+        "Rooted": "https://example.com/news/1",
+        "Sibling": "https://example.com/blog/2",
+        "Absolute": "https://other.com/3",
+    }
 
 
 def test_tokens_handle_scripts_without_spaces():
@@ -263,6 +297,61 @@ def test_parse_feed_applies_window_and_excludes():
     items = core.parse_feed(raw, source, datetime.now(timezone.utc), 36)
     # A date far in the future is not trusted, and with no other date the item is dropped.
     assert [entry["title"] for entry in items] == ["AI model released"]
+
+
+def release_notes():
+    """A changelog that publishes every entry on one page and tells them apart by anchor."""
+    return rss(
+        [
+            ("December 23, 2026", "https://example.com/notes?utm_source=rss#December_23_2026", 2, "New regions"),
+            ("December 22, 2026", "https://example.com/notes?utm_source=rss#December_22_2026", 26, "Bug fixes"),
+            ("November 01, 2026", "https://example.com/notes?utm_source=rss#November_01_2026", 900, "Old"),
+        ]
+    )
+
+
+NOTES = {"id": "notes", "name": "Notes", "url": "https://example.com/feed", "topic": "news"}
+
+
+def test_entries_that_differ_only_in_the_fragment_are_all_kept():
+    items = core.parse_feed(release_notes(), NOTES, datetime.now(timezone.utc), 36)
+    assert [entry["url"] for entry in items] == [
+        "https://example.com/notes#December_23_2026",
+        "https://example.com/notes#December_22_2026",
+    ]
+
+
+def test_a_fragment_is_kept_when_only_one_entry_is_in_the_window():
+    # The older entries still show that the page holds several, so the link stays the same.
+    items = core.parse_feed(release_notes(), NOTES, datetime.now(timezone.utc), 10)
+    assert [entry["url"] for entry in items] == ["https://example.com/notes#December_23_2026"]
+
+
+def test_relative_links_keep_the_fragment_that_tells_entries_apart():
+    raw = rss([("Version 2", "/notes#v2", 2, "New"), ("Version 1", "/notes#v1", 3, "Old")])
+    items = core.parse_feed(raw, NOTES, datetime.now(timezone.utc), 36)
+    assert [entry["url"] for entry in items] == ["https://example.com/notes#v2", "https://example.com/notes#v1"]
+
+
+def test_a_tracking_fragment_does_not_duplicate_an_article():
+    raw = rss(
+        [
+            ("A story", "https://example.com/a", 2, "x"),
+            ("A story", "https://example.com/a#xtor=RSS-1", 2, "x"),
+            ("A  STORY", "https://example.com/a#comments", 2, "x"),
+            ("Another", "https://example.com/b#xtor=RSS-1", 2, "y"),
+        ]
+    )
+    items = core.parse_feed(raw, NOTES, datetime.now(timezone.utc), 36)
+    assert [entry["url"] for entry in items] == ["https://example.com/a", "https://example.com/b"]
+
+
+def test_citing_one_entry_of_a_page_does_not_hide_the_others():
+    first, second = core.parse_feed(release_notes(), NOTES, datetime.now(timezone.utc), 36)
+    history = [{"edition": "2026-11-25", "number": 1, "stories": [{"articles": [second]}]}]
+    kept, dropped = core.drop_covered([first, second], history)
+    assert [entry["title"] for entry in kept] == ["December 23, 2026"]
+    assert [entry["title"] for entry in dropped] == ["December 22, 2026"]
 
 
 def test_parse_feed_strips_google_news_publisher_suffix():
