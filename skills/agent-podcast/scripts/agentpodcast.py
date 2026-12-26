@@ -47,6 +47,7 @@ from core import (
     TEXT_ENCODING,
     VERSION,
     ConfigError,
+    FeedError,
     ScriptError,
     apply_memory,
     check_edition,
@@ -487,7 +488,6 @@ def command_collect(args: argparse.Namespace) -> int:
             "point them at other stories. Use the existing selection, collect a new "
             "edition with --date, or pass --force and rewrite the script."
         )
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     socket.setdefaulttimeout(25)
     raw_items: list[dict[str, Any]] = []
@@ -507,8 +507,15 @@ def command_collect(args: argparse.Namespace) -> int:
                 raw_items.extend(future.result())
             except Exception as exc:  # noqa: BLE001
                 errors.append({"id": config["id"], "error": str(exc)[:200]})
-                if not args.quiet:
-                    print(f"  ! {config['name']}: {exc}", file=sys.stderr)
+                print(f"  ! {config['name']}: {exc}", file=sys.stderr)
+    # Nothing is written before this point, so a selection collected earlier survives.
+    if len(errors) == len(futures):
+        down = ", ".join(entry["id"] for entry in [*sources, *projects])
+        raise FeedError(
+            f"no source responded ({down}). Nothing was written for edition {edition}; "
+            "check the network or the URLs and collect again."
+        )
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     by_url: dict[str, dict[str, Any]] = {}
     for item in raw_items:
@@ -812,7 +819,7 @@ def build_parser() -> argparse.ArgumentParser:
     collect.add_argument("--target", type=int, help="number of stories to select")
     collect.add_argument("--date", help="edition label (YYYY-MM-DD, default: today)")
     collect.add_argument("--show-all", action="store_true", help="also print dropped stories")
-    collect.add_argument("--quiet", action="store_true", help="only print the output path")
+    collect.add_argument("--quiet", action="store_true", help="only print the output path, and failed sources on stderr")
     collect.add_argument(
         "--force",
         action="store_true",

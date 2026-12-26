@@ -25,6 +25,7 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 - Redirected CLI output uses UTF-8 so Unicode script text and diagnostics remain readable on Windows. (#54)
 - Release candidates such as `v0.40.19-rc0` are skipped with `stable_only`, also when only the tag says so. (#33)
 - Edge TTS waits between retries, so a short drop no longer stops the render. (#34)
+- When every source is down, `collect` stops with an error and keeps the edition's files, instead of writing an empty selection. `--quiet` still reports failed sources on stderr. (#63)
 - Google News publisher suffixes no longer make unrelated headlines look like the same story. (#47)
 - Clustering compares headline words and stop words without accents, so spelling variants of the same story can be grouped. (#74)
 - A penalty rule applies its factor once, however many of its words match a story, instead of once per matching word. (#64)

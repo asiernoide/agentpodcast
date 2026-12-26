@@ -1332,6 +1332,67 @@ def test_collect_covers_the_time_since_the_last_episode(home, capsys, monkeypatc
     assert "since episode #1" in (home / "data" / "2026-11-23" / "brief.md").read_text(encoding="utf-8")
 
 
+def three_sources(home, monkeypatch, down=()):
+    """Two feeds and a project; the ones whose URL contains a word in `down` answer with an error."""
+    (home / "config" / "sources.yaml").write_text(
+        "sources:\n"
+        "  - {id: one, name: One, url: https://one.example/feed, topic: news}\n"
+        "  - {id: two, name: Two, url: https://two.example/feed, topic: news}\n"
+        "projects:\n"
+        "  - {id: tool, name: Tool, repo: owner/tool, topic: news}\n",
+        encoding="utf-8",
+    )
+
+    def fetch(url):
+        if any(word in url for word in down):
+            raise RuntimeError("HTTPError: HTTP Error 500")
+        return rss([(f"Story from {url}", f"{url}/story", 2, "x")])
+
+    monkeypatch.setattr(agentpodcast, "fetch", fetch)
+
+
+ALL_DOWN = ("one.example", "two.example", "owner/tool")
+
+
+@pytest.mark.parametrize("flags", [[], ["--quiet"]], ids=["loud", "quiet"])
+def test_collect_keeps_the_selection_when_every_source_is_down(home, capsys, monkeypatch, flags):
+    args = ["collect", "--home", str(home), "--date", "2026-11-26", *flags]
+    three_sources(home, monkeypatch)
+    assert agentpodcast.main(args) == 0
+    edition = home / "data" / "2026-11-26"
+    (edition / "articles").mkdir()
+    (edition / "articles" / "1.txt").write_text("The article.\n", encoding="utf-8")
+    before = {path: path.read_bytes() for path in edition.rglob("*") if path.is_file()}
+    assert len(json.loads((edition / "selected.json").read_text(encoding="utf-8"))["selected"]) == 2
+    capsys.readouterr()
+
+    three_sources(home, monkeypatch, down=ALL_DOWN)
+    assert agentpodcast.main(args) == 2
+    assert {path: path.read_bytes() for path in edition.rglob("*") if path.is_file()} == before
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "no source responded (one, two, tool)" in output.err
+    assert output.err.count("HTTP Error 500") == 3
+
+
+def test_collect_leaves_no_empty_edition_when_every_source_is_down(home, monkeypatch):
+    three_sources(home, monkeypatch, down=ALL_DOWN)
+    assert agentpodcast.main(["collect", "--home", str(home), "--date", "2026-11-26"]) == 2
+    assert not (home / "data" / "2026-11-26").exists()
+
+
+def test_quiet_collect_goes_on_without_a_dead_source_and_reports_it(home, capsys, monkeypatch):
+    three_sources(home, monkeypatch, down=("one.example", "owner/tool"))
+    assert agentpodcast.main(["collect", "--home", str(home), "--date", "2026-11-26", "--quiet"]) == 0
+    selected = home / "data" / "2026-11-26" / "selected.json"
+    assert len(json.loads(selected.read_text(encoding="utf-8"))["selected"]) == 1
+    output = capsys.readouterr()
+    assert output.out == f"{selected}\n"
+    assert "One: HTTPError" in output.err
+    assert "Tool: HTTPError" in output.err
+    assert "Two" not in output.err
+
+
 def test_collect_does_not_replace_the_selection_under_a_script(home, capsys, monkeypatch):
     edition = home / "data" / "2026-11-25"
     (edition / "script.md").write_text(script("## 01 · Hi\nANA: a\nBO: b\n[Sources: 1]\n"), encoding="utf-8")

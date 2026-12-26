@@ -2,7 +2,7 @@
 
 ## A feed is down
 
-One dead feed is normal: DNS fails, a site moves, a feed returns 403. `doctor` shows it as a warning, and `collect` records it under `errors` and carries on. Only when no feed responds does `doctor` fail. Open the URL in a browser; if it is gone, disable it (`enabled: false`) or replace it. Do not remove every source because one failed.
+One dead feed is normal: DNS fails, a site moves, a feed returns 403. `doctor` shows it as a warning, and `collect` records it under `errors` and carries on. Only when no feed responds does `doctor` fail. `collect` then stops with an error too, and leaves the files of that edition as they were: check the network and collect again. Open the URL in a browser; if it is gone, disable it (`enabled: false`) or replace it. Do not remove every source because one failed.
 
 ## `collect` says the edition already has a script
 

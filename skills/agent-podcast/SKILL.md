@@ -131,7 +131,7 @@ Write the schedule in the user's timezone, or convert it if the scheduler runs i
 ## Pitfalls
 
 - **Do not tune the window to the cadence.** It follows the time since the last episode by itself; `window_hours` only sets the first episode's window. Use `collect --hours` for a one-off.
-- **A dead feed does not stop the edition.** `collect` lists it under `errors` and carries on; `doctor` only warns. Do not edit the config because of one transient DNS failure.
+- **A dead feed does not stop the edition.** `collect` lists it under `errors` and carries on; `doctor` only warns. If every source fails, `collect` stops with an error and writes nothing: try again later instead of going on to `brief`. Do not edit the config because of one transient DNS failure.
 - **TTS needs network.** If synthesis fails, run `render` again: lines that already worked are reused. If it still fails, say so instead of shipping a half episode.
 - **`check` warnings are not bugs.** They are the list of claims to verify.
 - **No secrets in YAML.** Keys belong in the environment; the engine has no credentials of its own.
