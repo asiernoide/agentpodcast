@@ -327,6 +327,12 @@ def test_a_fragment_is_kept_when_only_one_entry_is_in_the_window():
     assert [entry["url"] for entry in items] == ["https://example.com/notes#December_23_2026"]
 
 
+def test_relative_links_keep_the_fragment_that_tells_entries_apart():
+    raw = rss([("Version 2", "/notes#v2", 2, "New"), ("Version 1", "/notes#v1", 3, "Old")])
+    items = core.parse_feed(raw, NOTES, datetime.now(timezone.utc), 36)
+    assert [entry["url"] for entry in items] == ["https://example.com/notes#v2", "https://example.com/notes#v1"]
+
+
 def test_a_tracking_fragment_does_not_duplicate_an_article():
     raw = rss(
         [
