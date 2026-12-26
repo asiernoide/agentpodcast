@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -23,6 +24,8 @@ import time
 import urllib.error
 import urllib.request
 import wave
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -167,6 +170,26 @@ def _write_audio(data: bytes, path: Path) -> None:
         raise AudioError("the provider returned an empty audio file")
 
 
+# Seconds to wait before each new attempt, when the provider does not ask for longer.
+HTTP_RETRY_DELAYS = (2.0, 5.0, 10.0)
+# A provider that asks for a longer wait than this is out of quota rather than busy.
+RETRY_AFTER_LIMIT = 60.0
+
+
+def _retry_after(headers: Any) -> float:
+    """The seconds a `Retry-After` header asks for (a number or a date), or 0."""
+    value = str((headers or {}).get("Retry-After") or "").strip()
+    if re.fullmatch(r"\d+(\.\d+)?", value):
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+
+
 def _post_json(
     url: str,
     payload: dict[str, Any],
@@ -185,17 +208,29 @@ def _post_json(
     for name, value in headers.items():
         request.add_header(name, value)
     opener = opener or urllib.request.urlopen
-    try:
-        with opener(request, timeout=timeout) as response:
-            return response.read()
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", "replace")[:600]
-        if secret:
-            body = body.replace(secret, "***")
-        body = SPACE_RE.sub(" ", body).strip()
-        raise AudioError(f"provider returned HTTP {exc.code}: {body}") from None
-    except urllib.error.URLError as exc:
-        raise AudioError(f"provider request failed: {exc.reason}") from None
+    for delay in (*HTTP_RETRY_DELAYS, None):
+        try:
+            with opener(request, timeout=timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", "replace")[:600]
+            if secret:
+                body = body.replace(secret, "***")
+            body = SPACE_RE.sub(" ", body).strip()
+            error = AudioError(f"provider returned HTTP {exc.code}: {body}")
+            # Anything else in the 400s, such as a wrong key or voice, fails the same way again.
+            temporary = exc.code == 429 or exc.code >= 500
+            wait = _retry_after(exc.headers)
+        except (OSError, http.client.HTTPException) as exc:  # includes URLError and timeouts
+            error = AudioError(f"provider request failed: {getattr(exc, 'reason', None) or exc}")
+            temporary = True
+            wait = 0.0
+        if delay is None or not temporary or wait > RETRY_AFTER_LIMIT:
+            raise error
+        wait = max(wait, delay)
+        print(f"  ! {error}; trying again in {wait:.0f} s", file=sys.stderr)
+        time.sleep(wait)
+    raise AssertionError("unreachable")
 
 
 def _speed_from_rate(rate: str | None, low: float = 0.25, high: float = 4.0) -> float:

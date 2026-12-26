@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import io
 import json
 import urllib.error
 import wave
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 
 import pytest
 
@@ -281,6 +284,93 @@ def test_error_message_redacts_the_key(tmp_path, monkeypatch):
         )
     assert "sk-secret-key" not in str(error.value)
     assert "***" in str(error.value)
+
+
+def http_error(code, headers=None, body=b'{"error":"overloaded"}'):
+    return urllib.error.HTTPError("https://api.example/v1", code, "Error", headers or {}, io.BytesIO(body))
+
+
+def flaky(monkeypatch, *failures):
+    """An opener that raises each failure in turn, then answers with audio. No real sleeps."""
+    calls = {"requests": 0, "sleeps": []}
+    pending = list(failures)
+
+    def opener(request, timeout=None):
+        calls["requests"] += 1
+        if pending:
+            raise pending.pop(0)
+        return FakeResponse(b"ID3fake")
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret-key")
+    monkeypatch.setattr(audio.time, "sleep", lambda seconds: calls["sleeps"].append(seconds))
+    return calls, opener
+
+
+def speak(out, opener):
+    audio.synth_openai("Hi", {"voice": "alloy"}, openai_settings(), out, opener=opener)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        http_error(429),
+        http_error(500),
+        http_error(503),
+        urllib.error.URLError("connection refused"),
+        ConnectionResetError("reset by peer"),
+        TimeoutError("timed out"),
+        http.client.RemoteDisconnected("closed without a response"),
+    ],
+    ids=lambda failure: getattr(failure, "code", None) or type(failure).__name__,
+)
+def test_a_temporary_provider_error_is_retried(monkeypatch, tmp_path, failure):
+    calls, opener = flaky(monkeypatch, failure)
+    speak(tmp_path / "out.mp3", opener)
+    assert (tmp_path / "out.mp3").read_bytes() == b"ID3fake"
+    assert calls == {"requests": 2, "sleeps": [2.0]}
+
+
+def test_provider_retries_end_with_the_redacted_error(monkeypatch, tmp_path):
+    failures = [http_error(503, body=b"busy, sk-secret-key") for _ in range(9)]
+    calls, opener = flaky(monkeypatch, *failures)
+    with pytest.raises(audio.AudioError, match=r"HTTP 503: busy, \*\*\*$"):
+        speak(tmp_path / "out.mp3", opener)
+    assert calls == {"requests": 4, "sleeps": [2.0, 5.0, 10.0]}
+
+
+@pytest.mark.parametrize("code", [400, 401, 403, 404, 422])
+def test_a_permanent_provider_error_is_not_retried(monkeypatch, tmp_path, code):
+    calls, opener = flaky(monkeypatch, http_error(code))
+    with pytest.raises(audio.AudioError, match=f"HTTP {code}"):
+        speak(tmp_path / "out.mp3", opener)
+    assert calls == {"requests": 1, "sleeps": []}
+
+
+def test_retry_after_sets_the_wait(monkeypatch, tmp_path):
+    later = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=30), usegmt=True)
+    calls, opener = flaky(
+        monkeypatch,
+        http_error(429, {"Retry-After": "20"}),
+        http_error(503, {"Retry-After": later}),
+        http_error(503, {"Retry-After": "soon"}),  # unreadable: the usual wait
+    )
+    speak(tmp_path / "out.mp3", opener)
+    assert calls["sleeps"][0] == 20
+    assert 25 < calls["sleeps"][1] <= 30
+    assert calls["sleeps"][2] == 10.0
+
+
+def test_retry_after_never_shortens_the_wait(monkeypatch, tmp_path):
+    calls, opener = flaky(monkeypatch, http_error(429, {"Retry-After": "0"}))
+    speak(tmp_path / "out.mp3", opener)
+    assert calls["sleeps"] == [2.0]
+
+
+def test_a_long_retry_after_fails_at_once(monkeypatch, tmp_path):
+    calls, opener = flaky(monkeypatch, http_error(429, {"Retry-After": "3600"}))
+    with pytest.raises(audio.AudioError, match="HTTP 429"):
+        speak(tmp_path / "out.mp3", opener)
+    assert calls == {"requests": 1, "sleeps": []}
 
 
 def test_rate_to_speed():

@@ -22,6 +22,7 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 - The opening can say the date of the episode without a figure warning, and the agent is told not to cut good lines to reach zero warnings. (#5)
 - Host names and script labels now accept letters from any alphabet and match without regard to case. (#22)
 - Capitalized script labels also work for host names such as Aydın; ambiguous host labels are rejected in the configuration. (#66)
+- OpenAI, ElevenLabs and Gemini are tried again after a 429, a 5xx or a dropped connection, so one busy moment no longer stops the render. (#71)
 - Redirected CLI output uses UTF-8 so Unicode script text and diagnostics remain readable on Windows. (#54)
 - Release candidates such as `v0.40.19-rc0` are skipped with `stable_only`, also when only the tag says so. (#33)
 - Edge TTS waits between retries, so a short drop no longer stops the render. (#34)

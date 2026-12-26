@@ -16,6 +16,10 @@ The ids in `[Sources: ...]` are positions in `data/<edition>/selected.json`, so 
 - If it keeps failing, switch `audio.provider` to `command` with a local engine, or wait.
 - A very long line can time out. Split it into two lines.
 
+## A hosted provider returns 429 or a 5xx
+
+A busy provider (HTTP 429 or 5xx) or a dropped connection is retried up to three times, waiting 2, 5 and 10 seconds, or as long as `Retry-After` asks for. If it asks for more than a minute, or the error is another 4xx, `render` stops at once. Run it again later; the lines that already worked are reused.
+
 ## A hosted provider returns 401 or 403
 
 `doctor` only checks that the environment variable exists. A wrong, expired or under-scoped key shows up when rendering. Put the key in the environment of the process that runs the engine, never in `show.yaml`, and try again. The engine redacts the key from error messages, but do not paste a provider error into a public issue without reading it first.
