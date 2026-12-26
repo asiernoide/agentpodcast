@@ -4,6 +4,10 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 
 ## Unreleased
 
+### Fixed
+
+- `collect` uses the order in `sources.yaml` for repeated links and tied scores, so a slower feed no longer changes the selection. (#62)
+
 ## [0.4.0] - 2026-12-26
 
 ### Added
