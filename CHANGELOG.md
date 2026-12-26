@@ -7,6 +7,7 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 ### Fixed
 
 - `collect` uses the order in `sources.yaml` for repeated links and tied scores, so a slower feed no longer changes the selection. (#62)
+- Story filters now respect word boundaries in Cyrillic, Greek and Polish while still matching keywords alongside Chinese, Japanese, Korean and Thai text. (#65)
 
 ## [0.4.0] - 2026-12-26
 
@@ -25,7 +26,6 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 
 ### Fixed
 
-- Story filters now respect word boundaries in Cyrillic, Greek and Polish while still matching keywords alongside Chinese, Japanese, Korean and Thai text. (#65)
 - The opening can say the date of the episode without a figure warning, and the agent is told not to cut good lines to reach zero warnings. (#5)
 - Host names and script labels now accept letters from any alphabet and match without regard to case. (#22)
 - Capitalized script labels also work for host names such as Aydın; ambiguous host labels are rejected in the configuration. (#66)
