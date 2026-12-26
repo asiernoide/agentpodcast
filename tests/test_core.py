@@ -142,6 +142,39 @@ def test_canonical_url_removes_tracking_and_trailing_slash():
     assert core.canonical_url("https://x.com/a/?utm_source=t#frag") == "https://x.com/a"
 
 
+@pytest.mark.parametrize("query", ["12345", "t=%E1", "q=a%20b&empty=&flag"])
+def test_canonical_url_keeps_the_rest_of_the_query_as_written(query):
+    url = f"https://x.com/story.php?{query}"
+    assert core.canonical_url(url) == url
+    assert core.canonical_url(f"{url}&utm_source=t") == url
+    assert core.canonical_url(url.replace("?", "?fbclid=1&")) == url
+
+
+def test_a_malformed_link_only_skips_its_own_entry():
+    raw = rss([("Broken", "http://[bad/2", 1, "x"), ("Good", "https://example.com/a", 1, "x")])
+    items = core.parse_feed(raw, {"id": "s", "name": "S"}, datetime.now(timezone.utc), 36)
+    assert [item["title"] for item in items] == ["Good"]
+
+
+def test_relative_links_are_resolved_against_the_feed_url():
+    now = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
+    links = {"Rooted": "/news/1", "Sibling": "2", "Absolute": "https://other.com/3", "Fragment": "#top"}
+    raw = (
+        '<feed xmlns="http://www.w3.org/2005/Atom">'
+        + "".join(
+            f'<entry><title>{title}</title><link href="{link}"/><updated>2026-11-27T06:00:00Z</updated></entry>'
+            for title, link in links.items()
+        )
+        + "</feed>"
+    ).encode("utf-8")
+    source = {"id": "s", "name": "S", "url": "https://example.com/blog/feed.xml"}
+    assert {item["title"]: item["url"] for item in core.parse_feed(raw, source, now, 36)} == {
+        "Rooted": "https://example.com/news/1",
+        "Sibling": "https://example.com/blog/2",
+        "Absolute": "https://other.com/3",
+    }
+
+
 def test_tokens_handle_scripts_without_spaces():
     result = core.tokens("人工智能模型发布")
     assert {"人工", "智能", "模型", "发布"} <= result

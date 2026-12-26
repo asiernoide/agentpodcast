@@ -34,6 +34,8 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 - Topics without a quota follow `collect --target`, and a `--target` below 1 or an `--hours` of 0 or less is rejected. (#72)
 - An interrupted render no longer leaves a cut line in the cache for the next render to reuse. (#70)
 - A broken `state/editions.json` stops `collect`, `render` and `state` with an error, and `doctor` reports it, instead of restarting the episode numbers at #1. A byte order mark in the file is accepted. (#59)
+- One malformed link no longer discards its whole feed, and relative links are resolved against the feed URL. (#73)
+- Articles whose link has accents or spaces can be fetched, feeds sent compressed are read, and removing tracking parameters leaves the rest of the link as it was. (#73)
 
 ## [0.3.0] - 2026-11-28
 

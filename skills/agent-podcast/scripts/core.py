@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Iterable
-from urllib.parse import unquote
+from urllib.parse import unquote, unquote_plus, urljoin, urlsplit, urlunsplit
 
 import feedparser
 import yaml
@@ -682,19 +682,21 @@ def matches(text: str, phrase: str) -> bool:
 
 
 def canonical_url(url: str) -> str:
-    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    """The link without tracking parameters, a fragment or a trailing slash.
 
+    The rest of the query is kept as it was written: some sites refuse a re-encoded one.
+    """
     url = (url or "").strip()
     parts = urlsplit(url)
-    query = [
-        (key, value)
-        for key, value in parse_qsl(parts.query, keep_blank_values=True)
-        if not TRACKING_KEYS.match(key)
-    ]
+    query = "&".join(
+        part
+        for part in parts.query.split("&")
+        if part and not TRACKING_KEYS.match(unquote_plus(part.split("=", 1)[0]))
+    )
     path = parts.path
     if path.endswith("/") and path != "/":
         path = path[:-1]
-    return urlunsplit((parts.scheme, parts.netloc, path, urlencode(query, doseq=True), ""))
+    return urlunsplit((parts.scheme, parts.netloc, path, query, ""))
 
 
 def parse_date(entry: Any) -> datetime | None:
@@ -801,12 +803,19 @@ def entry_summary(entry: Any) -> str:
     return ""
 
 
-def entry_link(entry: Any) -> str:
+def entry_link(entry: Any, base: str = "") -> str:
+    """The entry's link, resolved against the feed URL. Empty when it is missing or malformed."""
     link = entry.get("link")
     if not link:
         links = entry.get("links") or [{}]
         link = links[0].get("href", "")
-    return canonical_url(str(link or ""))
+    link = str(link or "").strip()
+    if not link or link.startswith("#"):
+        return ""
+    try:
+        return canonical_url(urljoin(base, link))
+    except ValueError:  # such as `http://[bad/2`
+        return ""
 
 
 def parse_feed(
@@ -832,7 +841,7 @@ def parse_feed(
                 title = title[: -len(suffix)].rstrip()
         if not title:
             continue
-        url = entry_link(entry)
+        url = entry_link(entry, str(source.get("url") or ""))
         if not url or url in seen_urls:
             continue
         if any(fragment in url.casefold() for fragment in url_excludes):

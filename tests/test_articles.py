@@ -137,6 +137,26 @@ def test_a_huge_page_is_cut(monkeypatch):
     assert len(agentpodcast.read_page(Response(b"x" * 300_000))) == 100_000
 
 
+@pytest.mark.parametrize(
+    ("url", "sent"),
+    [
+        ("https://example.com/noticias/españa", "https://example.com/noticias/espa%C3%B1a"),
+        ("https://example.com/a b?q=año nuevo", "https://example.com/a%20b?q=a%C3%B1o%20nuevo"),
+        ("https://example.com/espa%C3%B1a?t=%E1&u=a/b+c", "https://example.com/espa%C3%B1a?t=%E1&u=a/b+c"),
+    ],
+)
+def test_links_are_percent_encoded_before_the_request(monkeypatch, url, sent):
+    seen = serve(monkeypatch, Response(html(LONG).encode()))
+    agentpodcast.fetch_article(url)
+    assert seen[0].full_url == sent
+
+
+def test_a_compressed_feed_is_read(monkeypatch):
+    feed = rss([("Title", "https://example.com/a", 1, "x")])
+    serve(monkeypatch, Response(gzip.compress(feed), Content_Encoding="gzip"))
+    assert agentpodcast.fetch("https://example.com/feed", tries=1) == feed
+
+
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://e.com/a", ""])
 def test_only_web_links_are_opened(monkeypatch, url):
     seen = serve(monkeypatch, Response(PAGE.encode()))
