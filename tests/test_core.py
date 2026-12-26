@@ -903,6 +903,8 @@ def test_numeric_parsing_handles_locales():
 def test_figure_supported_understands_magnitudes():
     assert core.figure_supported("3.8", " million", "The company has 3,800,000 users.")
     assert core.figure_supported("1.2", " billion", "Revenue reached 1.2 billion dollars.")
+    assert core.figure_supported("57", " billion", "The company is worth $57B.")
+    assert core.figure_supported("4", " trillion", "Market cap hit 4tn and $4T.")
     # Conversions work in both directions.
     assert core.figure_supported("1,500,000", None, "It raised 1.5 million.")
     assert core.figure_supported("10", " percent", "Sales grew 10%.")
@@ -912,6 +914,7 @@ def test_figure_supported_compares_units():
     assert not core.figure_supported("10", "%", "A 10 billion deal.")
     assert not core.figure_supported("5000", None, "It hired 5 people.")
     assert not core.figure_supported("5", " million", "It hired 5 people.")
+    assert not core.figure_supported("1.5", " trillion", "It raised $1.5 million.")
     # A plain number may carry its unit in words the check does not parse.
     assert core.figure_supported("10", None, "Sales grew 10%.")
 
@@ -920,6 +923,12 @@ def test_extract_figures_skips_bare_years():
     figures = core.extract_figures("In 2026 the model reached 42%.")
     assert ("42", "%") in figures
     assert not any(token == "2026" for token, _unit in figures)
+
+
+def test_extract_figures_reads_trillion_and_short_scales():
+    assert ("4", " trillion") in core.extract_figures("It costs $4 trillion.")
+    assert ("57", "B") in core.extract_figures("worth $57B")
+    assert ("2", "tn") in core.extract_figures("worth 2tn")
 
 
 # --------------------------------------------------------------------------- #

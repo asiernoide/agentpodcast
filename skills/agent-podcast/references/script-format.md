@@ -56,7 +56,7 @@ Warnings do not stop the render, but read them:
 
 ## Numbers
 
-The validator compares values, not strings: `1.234,5`, `1,234.5` and `1 234,5` are the same number, and so are `1,500,000` and `1.5 million`. It understands `%`, `percent`, `thousand`, `million` and `billion`, and `k`, `m` and `bn` when they are written against the number (`25m`, `3bn`; `25 m` is not 25 million). A number only counts as found when it stands on its own in the cited text: `10` is not found in `2010` or in `10.5`. Years from 1900 to 2100 and single digits without a unit are not checked.
+The validator compares values, not strings: `1.234,5`, `1,234.5` and `1 234,5` are the same number, and so are `1,500,000` and `1.5 million`. It understands `%`, `percent`, `thousand`, `million`, `billion` and `trillion`, and `k`, `m`, `b`/`bn` and `t`/`tn` when they are written against the number (`25m`, `3bn`, `$57B`, `4tn`; `25 m` is not 25 million). A number only counts as found when it stands on its own in the cited text: `10` is not found in `2010` or in `10.5`. Years from 1900 to 2100 and single digits without a unit are not checked.
 
 Units are compared too:
 
