@@ -46,6 +46,8 @@ That is the validator doing its job. The figure is not in the text of any source
 
 `state/editions.json` maps editions to episode numbers, with the time each episode's stories were collected. `render` assigns a stable number per edition once and never renumbers. The next episode's window also starts from the last rendered episode, so a test render moves it too. If a test render took a number you want back, or should not count as an episode, remove that entry from the file yourself before publishing; the agent should not change it on its own. Do not put the number in the script.
 
+If that edit leaves the file broken, `collect`, `render` and `state` stop with an error that names it, and `doctor` reports it. Nothing is overwritten, so the numbers are still there: fix the file and run the command again. The usual cause is a comma left after the last entry. Do not delete the file to get past the error, or the next episode will be #1.
+
 ## The mp3 has no title in the chat app
 
 Chat apps read the ID3 tags, not the file name. `render` writes `title`, `artist`, `album`, `track` and `date`. If the app still shows the file name, the tags were lost in transit; send the file as a document, not as a compressed preview.

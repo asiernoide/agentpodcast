@@ -270,14 +270,19 @@ def command_doctor(args: argparse.Namespace) -> int:
         ok(f"host {host['name']} · voice {host['voice']}")
 
     now = datetime.now(timezone.utc)
-    window = edition_window(home, show, now.astimezone().strftime("%Y-%m-%d"), now)
-    if window["capped"]:
-        warn(
-            f"next window: {window['reason']}. Ask the user before collecting if they are "
-            "here; a scheduled run goes ahead with the capped window"
-        )
+    try:
+        window = edition_window(home, show, now.astimezone().strftime("%Y-%m-%d"), now)
+    except ConfigError as exc:  # state/editions.json is broken
+        fail(str(exc))
+        failures += 1
     else:
-        ok(f"next window: {window['hours']:g} h, {window['reason']}")
+        if window["capped"]:
+            warn(
+                f"next window: {window['reason']}. Ask the user before collecting if they are "
+                "here; a scheduled run goes ahead with the capped window"
+            )
+        else:
+            ok(f"next window: {window['hours']:g} h, {window['reason']}")
 
     try:
         (home / OUTPUT_DIR).mkdir(parents=True, exist_ok=True)

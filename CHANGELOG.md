@@ -31,6 +31,7 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 - Story clustering keeps at most one item from each feed, including feeds added after the first item. (#76)
 - Topics without a quota follow `collect --target`, and a `--target` below 1 or an `--hours` of 0 or less is rejected. (#72)
 - An interrupted render no longer leaves a cut line in the cache for the next render to reuse. (#70)
+- A broken `state/editions.json` stops `collect`, `render` and `state` with an error, and `doctor` reports it, instead of restarting the episode numbers at #1. A byte order mark in the file is accepted. (#59)
 
 ## [0.3.0] - 2026-11-28
 

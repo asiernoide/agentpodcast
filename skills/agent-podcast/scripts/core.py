@@ -2075,18 +2075,30 @@ def validate_script(
 # entries are still read, and `last_collection` takes their collection time from the
 # edition's selected.json.
 def load_episodes(home: Path) -> dict[str, dict[str, Any]]:
+    """Edition → its record; empty only when the file does not exist.
+
+    A file that cannot be read is an error, because `render` would take an empty
+    history as a reason to start again at #1 and overwrite the real one.
+    """
     path = home / STATE_DIR / "editions.json"
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return {}
+        data = json.loads(path.read_text(encoding=TEXT_ENCODING))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"{path}: cannot be read as JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path}: the top level must map editions to episodes")
     episodes: dict[str, dict[str, Any]] = {}
     for key, value in data.items():
         record = dict(value) if isinstance(value, dict) else {"number": value}
-        record["number"] = int(record["number"])
-        episodes[str(key)] = record
+        number = _require(record, "number", f"{path}: {key}")
+        if isinstance(number, str) and number.isdecimal():
+            number = int(number)
+        if isinstance(number, bool) or not isinstance(number, int):
+            raise ConfigError(f"{path}: {key}: expected an episode number, got {number!r}")
+        record["number"] = number
+        episodes[key] = record
     return episodes
 
 

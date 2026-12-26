@@ -897,6 +897,65 @@ def test_last_collection_uses_rendered_episodes_only(home):
     assert core.load_ledger(home) == {"2026-11-24": 1, "2026-11-25": 2}
 
 
+# What a hand edit or an editor can leave behind. None of it may count as "no episodes yet".
+BROKEN_EDITIONS = {
+    "trailing comma": b'{\n  "2026-12-22": {"number": 41},\n}',
+    "empty file": b"",
+    "not UTF-8": '{"2026-12-22": {"number": 41}}'.encode("utf-16"),
+    "a list": b"[]",
+    "no number": b'{"2026-12-22": {"collected_at": null}}',
+    "empty entry": b'{"2026-12-22": null}',
+    "not a number": b'{"2026-12-22": {"number": "forty-one"}}',
+    "a boolean": b'{"2026-12-22": {"number": true}}',
+    "infinity": b'{"2026-12-22": {"number": Infinity}}',
+}
+broken_editions = pytest.mark.parametrize("content", BROKEN_EDITIONS.values(), ids=BROKEN_EDITIONS.keys())
+
+
+@broken_editions
+def test_a_broken_ledger_is_an_error_and_is_not_overwritten(home, content):
+    path = home / "state" / "editions.json"
+    path.write_bytes(content)
+    with pytest.raises(core.ConfigError, match="editions.json"):
+        core.load_ledger(home)
+    with pytest.raises(core.ConfigError, match="editions.json"):
+        core.record_episode(home, "2026-12-24", 1, None)
+    assert path.read_bytes() == content
+
+
+def test_a_ledger_with_a_byte_order_mark_is_read(home):
+    path = home / "state" / "editions.json"
+    path.write_bytes(b"\xef\xbb\xbf" + b'{"2026-12-21": 40, "2026-12-22": {"number": 41}}')
+    assert core.load_ledger(home) == {"2026-12-21": 40, "2026-12-22": 41}
+    core.record_episode(home, "2026-12-24", 42, None)
+    assert core.load_ledger(home) == {"2026-12-21": 40, "2026-12-22": 41, "2026-12-24": 42}
+
+
+@pytest.mark.parametrize("command", ["collect", "render", "state"])
+def test_commands_stop_at_a_broken_ledger(home, capsys, monkeypatch, command):
+    path = home / "state" / "editions.json"
+    path.write_bytes(BROKEN_EDITIONS["trailing comma"])
+    script_path = home / "data" / "2026-11-25" / "script.md"
+    script_path.write_text(script("## 01 · Hello\nANA: Hi.\nBO: Hi.\n[Sources: 1]\n"), encoding="utf-8")
+    monkeypatch.setattr(agentpodcast, "fetch", lambda url: pytest.fail("collect went on to the feeds"))
+    args = {"collect": ["--date", "2026-12-24"], "render": [str(script_path)], "state": []}[command]
+    assert agentpodcast.main([command, *args, "--home", str(home)]) == 2
+    assert str(path) in capsys.readouterr().err
+    assert path.read_bytes() == BROKEN_EDITIONS["trailing comma"]
+    assert not (home / "data" / "2026-12-24").exists()
+    assert not list((home / "output").glob("*.mp3"))
+
+
+def test_doctor_reports_a_broken_ledger_and_goes_on(home, capsys):
+    path = home / "state" / "editions.json"
+    path.write_bytes(BROKEN_EDITIONS["trailing comma"])
+    assert agentpodcast.main(["doctor", "--home", str(home), "--no-probe"]) == 1
+    out = capsys.readouterr().out
+    assert str(path) in out
+    assert "MB free" in out
+    assert "problem(s) found" in out
+
+
 # --------------------------------------------------------------------------- #
 # Memory of covered stories
 # --------------------------------------------------------------------------- #
