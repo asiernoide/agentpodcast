@@ -41,7 +41,7 @@ An item is dropped before scoring when:
 - it has no reliable date. The engine uses the entry's own date (published, updated or created, in RFC 822 or ISO 8601), unless it is more than two hours in the future, which points to a wrong clock or an event listing. Failing that, it uses a full date in the URL (`/2026/11/27/` or `/2026-11-27/`), taken as midday UTC. An entry with neither is dropped, so an old story without a date cannot reappear in every edition. Mainstream feeds almost always date their entries: Atom requires it, and in a sample of 27 news and tech feeds every entry had a date;
 - its title or summary contains one of the feed's `exclude` words, or its URL contains one of its `url_exclude` fragments;
 - it contains one of the `scoring.vetoes` words;
-- another item already has the same URL (tracking parameters such as `utm_*` are removed first).
+- another item already has the same URL. Tracking parameters such as `utm_*` and the `#fragment` are removed first. The fragment stays when a feed has several entries on one page that differ in it and in their title, as changelogs do.
 
 GitHub releases only look at the five most recent entries, skip pre-releases unless `stable_only: false`, and can use a shorter `max_age_days`.
 

@@ -29,6 +29,7 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 - When every source is down, `collect` stops with an error and keeps the edition's files, instead of writing an empty selection. `--quiet` still reports failed sources on stderr. (#63)
 - Google News publisher suffixes no longer make unrelated headlines look like the same story. (#47)
 - Clustering compares headline words and stop words without accents, so spelling variants of the same story can be grouped. (#74)
+- Entries of a changelog that share one page and differ only in the `#fragment` are kept apart, instead of all but the first being dropped. (#61)
 - A penalty rule applies its factor once, however many of its words match a story, instead of once per matching word. (#64)
 - Story clustering keeps at most one item from each feed, including feeds added after the first item. (#76)
 - Topics without a quota follow `collect --target`, and a `--target` below 1 or an `--hours` of 0 or less is rejected. (#72)
