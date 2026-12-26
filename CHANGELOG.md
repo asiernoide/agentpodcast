@@ -4,6 +4,8 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 
 ## Unreleased
 
+## [0.4.0] - 2026-12-26
+
 ### Added
 
 - Episodes remember the stories they cited. An article an earlier episode used is not selected again, and a story or theme the last few episodes already carried scores lower, so it has to beat fresh news to get back in. When it does, the brief tells the writer it was already covered. Set with `edition.memory_days` and `edition.repeat_penalty`. (#4)
@@ -102,6 +104,7 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 - First release: set up a show, check it, collect feeds, write the brief, check the script and render the episode with Edge TTS or your own voice command.
 - Works as a skill for Hermes or any agent that can read instructions and run commands.
 
+[0.4.0]: https://github.com/asiernoide/agentpodcast/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/asiernoide/agentpodcast/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/asiernoide/agentpodcast/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/asiernoide/agentpodcast/compare/v0.1.1...v0.1.2

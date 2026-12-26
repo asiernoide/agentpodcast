@@ -22,7 +22,7 @@ from urllib.parse import unquote, unquote_plus, urljoin, urlsplit, urlunsplit
 import feedparser
 import yaml
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 CONFIG_DIR = "config"
 DATA_DIR = "data"

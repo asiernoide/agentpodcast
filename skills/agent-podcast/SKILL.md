@@ -1,7 +1,7 @@
 ---
 name: agent-podcast
 description: "Use when running a personal podcast from RSS feeds."
-version: 0.3.0
+version: 0.4.0
 author: Asier Gallego Roca
 license: MIT
 platforms: [linux, macos, windows]
