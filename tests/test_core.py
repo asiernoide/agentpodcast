@@ -1640,3 +1640,38 @@ def test_check_writes_utf8_to_redirected_streams(home):
     assert result.returncode == 2
     assert "script not found:" in result.stderr.decode("utf-8")
     assert missing.name in result.stderr.decode("utf-8")
+
+
+def test_matches_respects_unicode_word_boundaries():
+    assert not core.matches("Новый трактор", "рак")
+    assert not core.matches("Był tam", "by")
+    assert not core.matches("καλημέρα", "μέρα")
+    assert core.matches("Рак!", "рак")
+    assert core.matches("By tam", "by")
+    assert core.matches("Μια μέρα.", "μέρα")
+    assert core.matches("one_two_three", "two")
+
+
+def test_matches_keeps_cjk_substring_search():
+    assert core.matches("中国新闻", "新闻")
+    assert core.matches("東京都", "東京")
+    assert core.matches("한국어", "한국")
+
+
+@pytest.mark.parametrize(
+    ("text", "keyword"),
+    [
+        ("使用AI技术", "AI"),
+        ("苹果发布iPhone新机", "iPhone"),
+        ("AIが変える未来", "AI"),
+        ("AI가 바꾼다", "AI"),
+        ("อ่านข่าววันนี้", "ข่าว"),
+        ("苹果发布iPhone新机", "新机"),
+        ("5G手机销量", "手机"),
+        ("AI芯片出口", "芯片"),
+        ("NVIDIA株価", "株価"),
+        ("KBS뉴스", "뉴스"),
+    ],
+)
+def test_matches_keywords_next_to_unspaced_scripts(text, keyword):
+    assert core.matches(text, keyword)

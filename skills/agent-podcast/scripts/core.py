@@ -670,15 +670,24 @@ def count_words(text: str) -> int:
     return spaced + math.ceil(cjk / CJK_CHARS_PER_WORD)
 
 
+# Treat scripts commonly written without spaces as boundaries for adjacent keywords.
+# Include Hangul Jamo because strip_accents decomposes syllables.
+UNSPACED = (
+    r"\u0e00-\u0eff\u1000-\u109f\u1100-\u11ff\u1780-\u17ff"
+    r"\u3005\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff66-\uff9f"
+)
+
+
 def matches(text: str, phrase: str) -> bool:
     """Whole-word match, case- and accent-insensitive. Substring for CJK."""
     haystack = strip_accents(fold(text))
     needle = strip_accents(fold(phrase)).strip()
     if not needle:
         return False
-    if re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", needle):
-        return needle in haystack
-    return re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", haystack) is not None
+    word_char = rf"[^\W_{UNSPACED}]"
+    left = rf"(?<!{word_char})" if re.match(word_char, needle[0]) else ""
+    right = rf"(?!{word_char})" if re.match(word_char, needle[-1]) else ""
+    return re.search(rf"{left}{re.escape(needle)}{right}", haystack) is not None
 
 
 def canonical_url(url: str, keep_fragment: bool = False) -> str:
