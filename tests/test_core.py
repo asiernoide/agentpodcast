@@ -5,9 +5,12 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from pathlib import Path
+from threading import Event
+from unittest.mock import Mock
 
 import pytest
 
@@ -1241,6 +1244,49 @@ def test_memory_settings_are_validated():
     for bad in (0, 1.5):
         with pytest.raises(core.ConfigError, match="repeat_penalty"):
             make_show(edition={"repeat_penalty": bad})
+
+
+def test_collect_in_source_order_despite_opposite_download_orders(home, monkeypatch):
+    (home / "config" / "sources.yaml").write_text(
+        "sources:\n"
+        "  - {id: front, name: Front, url: 'https://example.com/front', topic: news}\n"
+        "  - {id: section, name: Section, url: 'https://example.com/section', topic: news}\n",
+        encoding="utf-8",
+    )
+    clock = Mock()
+    clock.now.return_value = NOW
+    monkeypatch.setattr(agentpodcast, "datetime", clock)
+    monkeypatch.setattr("helpers.datetime", clock)
+    shared = ("Library opens", "https://example.com/library", 1, "")
+    feeds = {
+        "https://example.com/front": rss([shared]),
+        "https://example.com/section": rss([("Train service resumes", "https://example.com/train", 1, ""), shared]),
+    }
+
+    # Hold one download until the other feed has finished parsing.
+    submit = ThreadPoolExecutor.submit
+
+    def submit_feed(pool, *args, **kwargs):
+        future = submit(pool, *args, **kwargs)
+        future.add_done_callback(lambda _: finished.set())
+        return future
+
+    def fetch(url):
+        if url == slow:
+            assert finished.wait(timeout=5)
+        return feeds[url]
+
+    monkeypatch.setattr(ThreadPoolExecutor, "submit", submit_feed)
+    monkeypatch.setattr(agentpodcast, "fetch", fetch)
+    results = []
+    for slow in feeds:
+        finished = Event()
+        assert agentpodcast.main(["collect", "--home", str(home), "--date", "2026-11-26"]) == 0
+        results.append((home / "data" / "2026-11-26" / "selected.json").read_bytes())
+    assert results[0] == results[1]
+    assert [(s["title"], s["source_id"]) for s in json.loads(results[0])["selected"]] == [
+        ("Library opens", "front"), ("Train service resumes", "section"),
+    ]
 
 
 def test_collect_clusters_headlines_with_or_without_accents(home, monkeypatch):

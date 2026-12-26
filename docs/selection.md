@@ -43,6 +43,8 @@ An item is dropped before scoring when:
 - it contains one of the `scoring.vetoes` words;
 - another item already has the same URL. Tracking parameters such as `utm_*` and the `#fragment` are removed first. The fragment stays when a feed has several entries on one page that differ in it and in their title, as changelogs do.
 
+Downloads run in parallel. `collect` reads the results in the order listed in `sources.yaml`, first `sources` and then `projects`. When several entries have the same URL, the first one keeps the story, even if a later source has a higher weight. This order also breaks score ties.
+
 GitHub releases only look at the five most recent entries, skip pre-releases unless `stable_only: false`, and can use a shorter `max_age_days`.
 
 All word lists match whole words, ignoring case and accents. Phrases work too (`"how to"`).

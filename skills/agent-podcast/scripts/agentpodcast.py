@@ -513,8 +513,8 @@ def command_collect(args: argparse.Namespace) -> int:
             futures[
                 pool.submit(lambda p=project, u=url: parse_github_releases(fetch(u), p, now, hours))
             ] = project
-        for future in concurrent.futures.as_completed(futures):
-            config = futures[future]
+        # Download in parallel, but let configuration order decide duplicate URLs and score ties.
+        for future, config in futures.items():
             try:
                 raw_items.extend(future.result())
             except Exception as exc:  # noqa: BLE001
