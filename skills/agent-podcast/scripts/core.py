@@ -103,10 +103,18 @@ INVISIBLE_RE = re.compile("[\u00ad\u200b\u2060\ufeff]")  # soft hyphens and zero
 ENTITY_RE = re.compile(r"&[a-zA-Z]+;|&#\d+;")
 WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 # Only a capital T is trillion: `40t` is usually tonnes.
+_UNIT_WORDS = (
+    r"percent|per\s?cent|por\s+ciento|por\s+cento|pour\s+cent|per\s+cento|prozent|"
+    r"mil\s+millones|mil\s+milh(?:ões|oes)|"
+    r"trillion|billion(?:en)?|bill(?:ón|ones)|"
+    r"milliard(?:en?|s)?|miliard[oi]|bilh(?:ão|ões|ao|oes)|"
+    r"million(?:en?|s)?|mill(?:ón|ones)|milion[ei]|milh(?:ão|ões|ao|oes)|"
+    r"thousand|tausend|mille|mila|mil"
+)
 FIGURE_RE = re.compile(
     r"(?<![\w.])"
     r"(?P<num>\d{1,3}(?:[.,\s']\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
-    r"(?P<unit>\s?%|\s?(?:percent|per\s?cent|trillion|million|billion|thousand)\b|(?:tn|bn|(?-i:T)|b|m|k)\b)?",
+    rf"(?P<unit>\s?%|\s?(?:{_UNIT_WORDS})\b|(?:tn|bn|(?-i:T)|b|m|k)\b)?",
     re.I,
 )
 SENTENCE_RE = re.compile(r"(?<=[.!?:;])\s+")
@@ -1918,27 +1926,67 @@ def load_source_map(edition_dir: Path) -> dict[int, dict[str, Any]]:
     }
 
 
+_PERCENT_KEYS = {
+    "%",
+    "percent",
+    "porciento",
+    "porcento",
+    "pourcent",
+    "percento",
+    "prozent",
+}
+_UNIT_MULTIPLIERS = {
+    "thousand": 1_000.0,
+    "k": 1_000.0,
+    "tausend": 1_000.0,
+    "mille": 1_000.0,
+    "mila": 1_000.0,
+    "mil": 1_000.0,
+    "million": 1_000_000.0,
+    "millions": 1_000_000.0,
+    "millionen": 1_000_000.0,
+    "millon": 1_000_000.0,
+    "millones": 1_000_000.0,
+    "milione": 1_000_000.0,
+    "milioni": 1_000_000.0,
+    "milhao": 1_000_000.0,
+    "milhoes": 1_000_000.0,
+    "m": 1_000_000.0,
+    "billion": 1_000_000_000.0,
+    "bn": 1_000_000_000.0,
+    "b": 1_000_000_000.0,
+    "milmillones": 1_000_000_000.0,
+    "milmilhoes": 1_000_000_000.0,
+    "milliard": 1_000_000_000.0,
+    "milliards": 1_000_000_000.0,
+    "milliarde": 1_000_000_000.0,
+    "milliarden": 1_000_000_000.0,
+    "miliardo": 1_000_000_000.0,
+    "miliardi": 1_000_000_000.0,
+    "bilhao": 1_000_000_000.0,
+    "bilhoes": 1_000_000_000.0,
+    "trillion": 1_000_000_000_000.0,
+    "tn": 1_000_000_000_000.0,
+    "t": 1_000_000_000_000.0,
+    "billionen": 1_000_000_000_000.0,
+}
+_LONG_SCALE_TRILLION = {"billón", "billones"}
+
+
 def _unit_key(unit: str | None) -> str:
-    """`%`, a scale word (`thousand`, `million`, `billion`, `k`, `m`, `bn`) or `""`."""
-    key = SPACE_RE.sub("", unit or "").casefold()  # "per cent" -> "percent"
-    return "%" if key in {"%", "percent"} else key
+    """`%`, a normalized scale key, or `""`."""
+    raw_key = SPACE_RE.sub("", unit or "").casefold()
+    if raw_key in _LONG_SCALE_TRILLION:
+        return "trillion"
+    key = strip_accents(raw_key)
+    return "%" if key in _PERCENT_KEYS else key
 
 
 def _parse_numeric(token: str, unit: str | None) -> float | None:
     raw = token.replace("\u00a0", " ").replace("\u202f", " ").strip()
     raw = raw.replace("'", " ").replace(" ", "")
-    multiplier = 1.0
     unit_key = _unit_key(unit)
-    if unit_key == "%":
-        multiplier = 1.0
-    elif unit_key in {"thousand", "k"}:
-        multiplier = 1_000.0
-    elif unit_key in {"million", "m"}:
-        multiplier = 1_000_000.0
-    elif unit_key in {"billion", "bn", "b"}:
-        multiplier = 1_000_000_000.0
-    elif unit_key in {"trillion", "tn", "t"}:
-        multiplier = 1_000_000_000_000.0
+    multiplier = _UNIT_MULTIPLIERS.get(unit_key, 1.0)
     has_dot = "." in raw
     has_comma = "," in raw
     try:

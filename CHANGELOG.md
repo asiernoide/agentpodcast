@@ -10,6 +10,7 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 
 ### Fixed
 
+- The figure check reads percent and scale words in English, Spanish, French, German, Italian and Portuguese while keeping long-scale `billón`/`billones`/`Billionen` distinct from English `billion`. (#57)
 - `audio.replacements` no longer changes parts of other words (`US` inside `USB`), and one replacement no longer alters the result of another. (#68)
 - The figure check understands `trillion`, `tn`, `T` and `B`, so `$57B` is no longer compared as a plain 57. (#67)
 - `render --out` rejects unsupported file extensions before synthesising speech. (#75)

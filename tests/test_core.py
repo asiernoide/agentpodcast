@@ -918,8 +918,22 @@ def test_figure_supported_compares_units():
     assert not core.figure_supported("5000", None, "It hired 5 people.")
     assert not core.figure_supported("5", " million", "It hired 5 people.")
     assert not core.figure_supported("1.5", " trillion", "It raised $1.5 million.")
+    assert not core.figure_supported("57", " millones", "It is worth $57 billion.")
+    assert not core.figure_supported("57", " billones", "It is worth $57 billion.")
+    assert not core.figure_supported("57", " Billionen", "It is worth $57 billion.")
     # A plain number may carry its unit in words the check does not parse.
     assert core.figure_supported("10", None, "Sales grew 10%.")
+
+
+def test_figure_supported_reads_multilingual_units():
+    assert core.figure_supported("57.000", " millones", "It is worth $57 billion.")
+    assert core.figure_supported("57.000", " millones", "Es kostet 57 Milliarden Euro.")
+    assert core.figure_supported("57", " mil millones", "It is worth $57 billion.")
+    assert core.figure_supported("57", " milliards", "It is worth $57 billion.")
+    assert core.figure_supported("57", " miliardi", "It is worth $57 billion.")
+    assert core.figure_supported("10", " por ciento", "Sales grew 10%.")
+    assert core.figure_supported("10", " Prozent", "Sales grew 10%.")
+    assert core.figure_supported("57", " billones", "It is worth $57 trillion.")
 
 
 def test_extract_figures_skips_bare_years():
