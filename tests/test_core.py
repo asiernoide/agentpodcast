@@ -936,6 +936,27 @@ def test_figure_supported_reads_multilingual_units():
     assert core.figure_supported("57", " billones", "It is worth $57 trillion.")
 
 
+def test_a_scale_word_means_its_own_language():
+    # English billion is 10^9; French and German billion are 10^12.
+    assert core.figure_supported("1", " Billion", "Das Projekt kostet 1.000 Milliarden Euro.", language="de")
+    assert not core.figure_supported("1", " Billion", "It is worth $1 trillion.", language="en")
+    assert core.figure_supported("1", " billion", "It is worth $1 billion.", language="en")
+    # An unambiguous word from another language is still read in the script.
+    assert core.figure_supported("57", " Milliarden", "It is worth $57 billion.", language="en")
+    # In cited text the English power and the show's are both accepted.
+    assert core.figure_supported("1", " Milliarde", "It is worth 1 billion dollars.", language="de")
+    # Brazilian and European Portuguese have different words for 10^12.
+    assert core.figure_supported("57", " trilhões", "It is worth $57 trillion.", language="pt")
+    assert core.figure_supported("57", " biliões", "It is worth $57 trillion.", language="pt-PT")
+    assert not core.figure_supported("57", " trilhões", "It is worth $57 billion.", language="pt")
+
+
+def test_the_script_language_decides_the_scale():
+    text = script("## 01 · Hello\nANA: Das Projekt kostet 1 Billion Euro.\nBO: Ja.\n[Sources: 1]\n")
+    report = core.validate_script(text, make_show(show={"language": "de"}), sources_map("Es kostet 1.000 Milliarden Euro."))
+    assert not [warning for warning in report["warnings"] if "figure" in warning]
+
+
 def test_extract_figures_skips_bare_years():
     figures = core.extract_figures("In 2026 the model reached 42%.")
     assert ("42", "%") in figures
