@@ -956,8 +956,43 @@ def test_figure_supported_compares_units():
     assert not core.figure_supported("5000", None, "It hired 5 people.")
     assert not core.figure_supported("5", " million", "It hired 5 people.")
     assert not core.figure_supported("1.5", " trillion", "It raised $1.5 million.")
+    assert not core.figure_supported("57", " millones", "It is worth $57 billion.")
+    assert not core.figure_supported("57", " billones", "It is worth $57 billion.")
+    assert not core.figure_supported("57", " Billionen", "It is worth $57 billion.")
     # A plain number may carry its unit in words the check does not parse.
     assert core.figure_supported("10", None, "Sales grew 10%.")
+
+
+def test_figure_supported_reads_multilingual_units():
+    assert core.figure_supported("57.000", " millones", "It is worth $57 billion.")
+    assert core.figure_supported("57.000", " millones", "Es kostet 57 Milliarden Euro.")
+    assert core.figure_supported("57", " mil millones", "It is worth $57 billion.")
+    assert core.figure_supported("57", " milliards", "It is worth $57 billion.")
+    assert core.figure_supported("57", " miliardi", "It is worth $57 billion.")
+    assert core.figure_supported("10", " por ciento", "Sales grew 10%.")
+    assert core.figure_supported("10", " Prozent", "Sales grew 10%.")
+    assert core.figure_supported("57", " billones", "It is worth $57 trillion.")
+
+
+def test_a_scale_word_means_its_own_language():
+    # English billion is 10^9; French and German billion are 10^12.
+    assert core.figure_supported("1", " Billion", "Das Projekt kostet 1.000 Milliarden Euro.", language="de")
+    assert not core.figure_supported("1", " Billion", "It is worth $1 trillion.", language="en")
+    assert core.figure_supported("1", " billion", "It is worth $1 billion.", language="en")
+    # An unambiguous word from another language is still read in the script.
+    assert core.figure_supported("57", " Milliarden", "It is worth $57 billion.", language="en")
+    # In cited text the English power and the show's are both accepted.
+    assert core.figure_supported("1", " Milliarde", "It is worth 1 billion dollars.", language="de")
+    # Brazilian and European Portuguese have different words for 10^12.
+    assert core.figure_supported("57", " trilhões", "It is worth $57 trillion.", language="pt")
+    assert core.figure_supported("57", " biliões", "It is worth $57 trillion.", language="pt-PT")
+    assert not core.figure_supported("57", " trilhões", "It is worth $57 billion.", language="pt")
+
+
+def test_the_script_language_decides_the_scale():
+    text = script("## 01 · Hello\nANA: Das Projekt kostet 1 Billion Euro.\nBO: Ja.\n[Sources: 1]\n")
+    report = core.validate_script(text, make_show(show={"language": "de"}), sources_map("Es kostet 1.000 Milliarden Euro."))
+    assert not [warning for warning in report["warnings"] if "figure" in warning]
 
 
 def test_extract_figures_skips_bare_years():

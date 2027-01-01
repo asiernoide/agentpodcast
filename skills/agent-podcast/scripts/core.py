@@ -22,6 +22,9 @@ from urllib.parse import unquote, unquote_plus, urljoin, urlsplit, urlunsplit
 import feedparser
 import yaml
 
+from figure_words import PERCENTS as _FIGURE_PERCENTS
+from figure_words import SCALES as _FIGURE_SCALES
+
 VERSION = "0.4.0"
 
 CONFIG_DIR = "config"
@@ -103,10 +106,25 @@ INVISIBLE_RE = re.compile("[\u00ad\u200b\u2060\ufeff]")  # soft hyphens and zero
 ENTITY_RE = re.compile(r"&[a-zA-Z]+;|&#\d+;")
 WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 # Only a capital T is trillion: `40t` is usually tonnes.
+_UNIT_INDEX: dict[str, dict[str, int]] = {}
+for _locale, _words in _FIGURE_SCALES.items():
+    for _word, _exponent in _words.items():
+        _UNIT_INDEX.setdefault(_word.casefold(), {})[_locale] = _exponent
+_PERCENT_WORDS = {"%"} | {word for words in _FIGURE_PERCENTS.values() for word in words}
+
+
+def _word_pattern(word: str) -> str:
+    """A word as a regex that allows any spacing between its parts (`mil millones`)."""
+    return r"\s+".join(re.escape(part) for part in word.split())
+
+
+_UNIT_WORDS = "|".join(
+    _word_pattern(word) for word in sorted({*_UNIT_INDEX, *_PERCENT_WORDS}, key=len, reverse=True)
+)
 FIGURE_RE = re.compile(
     r"(?<![\w.])"
     r"(?P<num>\d{1,3}(?:[.,\s']\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
-    r"(?P<unit>\s?%|\s?(?:percent|per\s?cent|trillion|million|billion|thousand)\b|(?:tn|bn|(?-i:T)|b|m|k)\b)?",
+    rf"(?P<unit>\s?%|\s?(?:{_UNIT_WORDS})\b|(?:tn|bn|(?-i:T)|b|m|k)\b)?",
     re.I,
 )
 SENTENCE_RE = re.compile(r"(?<=[.!?:;])\s+")
@@ -1947,27 +1965,68 @@ def load_source_map(edition_dir: Path) -> dict[int, dict[str, Any]]:
     }
 
 
-def _unit_key(unit: str | None) -> str:
-    """`%`, a scale word (`thousand`, `million`, `billion`, `k`, `m`, `bn`) or `""`."""
-    key = SPACE_RE.sub("", unit or "").casefold()  # "per cent" -> "percent"
-    return "%" if key in {"%", "percent"} else key
+# Fixed abbreviations written against the number: 25m, 3bn, $57B, 4tn. Not a spaced
+# `25 m`, which is metres (FIGURE_RE does not allow a space before them).
+_ABBREVIATION_MULTIPLIERS = {
+    "k": 1_000.0,
+    "m": 1_000_000.0,
+    "b": 1_000_000_000.0,
+    "bn": 1_000_000_000.0,
+    "t": 1_000_000_000_000.0,
+    "tn": 1_000_000_000_000.0,
+}
 
 
-def _parse_numeric(token: str, unit: str | None) -> float | None:
+def _unit_word(unit: str | None) -> str:
+    """The unit as one lower-case word or phrase: `  mil\u00a0millones ` -> `mil millones`."""
+    text = (unit or "").replace("\u00a0", " ").replace("\u202f", " ")
+    return SPACE_RE.sub(" ", text).strip().casefold()
+
+
+def _figure_locale(language: str | None) -> str:
+    """The table's locale for a show language (`es-MX` -> `es`, `pt-PT` -> `pt_PT`)."""
+    tag = str(language or "en").replace("_", "-").lower()
+    if tag.startswith("pt-pt"):
+        return "pt_PT"
+    base = tag.split("-")[0]
+    return base if base in _FIGURE_SCALES else "en"
+
+
+def _unit_meaning(unit: str | None, language: str | None, corpus: bool) -> tuple[str, tuple[float, ...]]:
+    """What a unit means: `("percent", ())`, `("scale", multipliers)` or `("plain", ())`.
+
+    A scale word may exist in several languages with different powers (`billion`). In
+    the script the show's language decides; an unambiguous word from another language
+    is still read. In cited text the English power and the show's are both accepted,
+    since the language of the source is unknown.
+    """
+    word = _unit_word(unit)
+    if not word:
+        return "plain", ()
+    if word in _PERCENT_WORDS:
+        return "percent", ()
+    abbreviation = _ABBREVIATION_MULTIPLIERS.get(word)
+    if abbreviation is not None:
+        return "scale", (abbreviation,)
+    meanings = _UNIT_INDEX.get(word)
+    if meanings is None:
+        return "plain", ()
+    values = set(meanings.values())
+    locale = _figure_locale(language)
+    if len(values) > 1:
+        if corpus:
+            values = {exponent for place, exponent in meanings.items() if place in {locale, "en"}}
+        elif locale in meanings:
+            values = {meanings[locale]}
+        elif "en" in meanings:
+            values = {meanings["en"]}
+    return "scale", tuple(sorted(10.0**exponent for exponent in values))
+
+
+def _parse_number(token: str) -> float | None:
+    """A number as written in any of the common conventions, without its unit."""
     raw = token.replace("\u00a0", " ").replace("\u202f", " ").strip()
     raw = raw.replace("'", " ").replace(" ", "")
-    multiplier = 1.0
-    unit_key = _unit_key(unit)
-    if unit_key == "%":
-        multiplier = 1.0
-    elif unit_key in {"thousand", "k"}:
-        multiplier = 1_000.0
-    elif unit_key in {"million", "m"}:
-        multiplier = 1_000_000.0
-    elif unit_key in {"billion", "bn", "b"}:
-        multiplier = 1_000_000_000.0
-    elif unit_key in {"trillion", "tn", "t"}:
-        multiplier = 1_000_000_000_000.0
     has_dot = "." in raw
     has_comma = "," in raw
     try:
@@ -1990,7 +2049,18 @@ def _parse_numeric(token: str, unit: str | None) -> float | None:
             value = float(raw)
     except ValueError:
         return None
-    return value * multiplier
+    return value
+
+
+def _parse_numeric(token: str, unit: str | None, language: str | None = "en") -> float | None:
+    """A number with its unit as a value: `3.8`, ` million` -> 3,800,000."""
+    written = _parse_number(token)
+    if written is None:
+        return None
+    kind, multipliers = _unit_meaning(unit, language, corpus=False)
+    if kind == "scale" and multipliers:
+        return written * multipliers[0]
+    return written
 
 
 def extract_figures(text: str) -> list[tuple[str, str | None]]:
@@ -2007,29 +2077,41 @@ def extract_figures(text: str) -> list[tuple[str, str | None]]:
     return figures
 
 
-def _figure(token: str, unit: str | None) -> tuple[str, float, float] | None:
-    """(kind, value, number as written) for one figure.
+def _figure(
+    token: str, unit: str | None, language: str | None = "en", corpus: bool = False
+) -> list[tuple[str, float, float]]:
+    """The readings of one figure as (kind, value, number as written).
 
-    kind is `percent`, `scaled` (thousand/million/billion, k/m/bn) or `plain`.
-    For `3.8 million` the value is 3,800,000 and the number as written is 3.8.
+    kind is `percent`, `scaled` (thousand/million/billion...) or `plain`. A word can
+    have several readings in cited text (`billion` is 10^9 in English, 10^12 in French
+    and German), so every accepted value is returned.
     """
-    written = _parse_numeric(token, None)
+    written = _parse_number(token)
     if written is None:
-        return None
-    key = _unit_key(unit)
-    if key == "%":
-        return "percent", written, written
-    if key:
-        value = _parse_numeric(token, unit)
-        return ("scaled", value, written) if value is not None else None
-    return "plain", written, written
+        return []
+    kind, multipliers = _unit_meaning(unit, language, corpus)
+    if kind == "percent":
+        return [("percent", written, written)]
+    if kind == "scale":
+        return [("scaled", written * multiplier, written) for multiplier in multipliers]
+    return [("plain", written, written)]
 
 
 def _same(left: float, right: float) -> bool:
     return math.isclose(left, right, rel_tol=1e-9, abs_tol=1e-9)
 
 
-def figure_supported(token: str, unit: str | None, corpus: str) -> bool:
+def _supported(claim: tuple[str, float, float], found: tuple[str, float, float]) -> bool:
+    kind, value, _written = claim
+    found_kind, found_value, found_written = found
+    if kind == "percent":
+        return found_kind == "percent" and _same(found_value, value)
+    if kind == "scaled":
+        return found_kind != "percent" and _same(found_value, value)
+    return (found_kind != "percent" and _same(found_value, value)) or _same(found_written, value)
+
+
+def figure_supported(token: str, unit: str | None, corpus: str, language: str | None = "en") -> bool:
     """True when a figure in the corpus states the same quantity.
 
     Every number in the corpus is parsed the same way as the script's, so values are
@@ -2037,30 +2119,23 @@ def figure_supported(token: str, unit: str | None, corpus: str) -> bool:
     is not found in "2010" or "10.5".
 
     - A percentage needs a percentage: `10%` is not supported by "10 billion".
-    - A scaled figure needs the same value: `3.8 million` matches "3,800,000" or "3.8m".
+    - A scaled figure needs the same value: `3.8 million` matches "3,800,000" or "3.8m"
+      or its equivalent in another language ("3,8 millones", "3,8 Millionen").
     - A plain number matches the same value, or a number written the same way with a
-      unit, because the script may say the unit in words the check does not know
-      ("10 por ciento", "5 millones").
+      unit, because the script may say the unit in a way the check does not know.
+
+    `language` is the show language, used to read words that mean different powers in
+    different languages (`billion`). In the corpus, English and the show's language
+    are both accepted for such a word.
     """
-    claim = _figure(token, unit)
-    if claim is None:
+    claims = _figure(token, unit, language)
+    if not claims:
         return False
-    kind, value, written = claim
     for match in FIGURE_RE.finditer(corpus):
-        found = _figure(match.group("num"), match.group("unit"))
-        if found is None:
-            continue
-        found_kind, found_value, found_written = found
-        if kind == "percent":
-            if found_kind == "percent" and _same(found_value, value):
-                return True
-        elif kind == "scaled":
-            if found_kind != "percent" and _same(found_value, value):
-                return True
-        elif (found_kind != "percent" and _same(found_value, value)) or _same(found_written, value):
+        found = _figure(match.group("num"), match.group("unit"), language, corpus=True)
+        if any(_supported(claim, reading) for claim in claims for reading in found):
             return True
     return False
-
 
 def edition_day(edition: Any) -> str:
     """The day of the month of an edition named after its date (`2026-12-24`), or ""."""
@@ -2142,7 +2217,7 @@ def validate_script(
             if index == 1 and token == own_day and not unit:
                 own_day = ""  # "Thursday, 24 December": the opening says the date once
                 continue
-            if not figure_supported(token, unit, corpus):
+            if not figure_supported(token, unit, corpus, show["show"]["language"]):
                 warnings.append(
                     f"block {index} ({label}): figure `{token}{unit or ''}` is not in the cited {where}"
                 )

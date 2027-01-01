@@ -57,13 +57,15 @@ Warnings do not stop the render, but read them:
 
 ## Numbers
 
-The validator compares values, not strings: `1.234,5`, `1,234.5` and `1 234,5` are the same number, and so are `1,500,000` and `1.5 million`. It understands `%`, `percent`, `thousand`, `million`, `billion` and `trillion`, and `k`, `m`, `b`/`bn` and `T`/`tn` when they are written against the number (`25m`, `3bn`, `$57B`, `4tn`; `25 m` is not 25 million, and `40t` is not 40 trillion). A number only counts as found when it stands on its own in the cited text: `10` is not found in `2010` or in `10.5`. Years from 1900 to 2100 and single digits without a unit are not checked.
+The validator compares values, not strings: `1.234,5`, `1,234.5` and `1 234,5` are the same number, and so are `1,500,000` and `1.5 million`. It understands `%`, `k`, `m`, `b`/`bn` and `T`/`tn` written against the number (`25m`, `3bn`, `$57B`, `4tn`; `25 m` is not 25 million, and `40t` is not 40 trillion). It also reads the words for thousands, millions and percent in English, Spanish, French, German, Italian and Portuguese (both Brazilian and European), generated from Unicode CLDR and stored in `scripts/figure_words.py`. A number only counts as found when it stands on its own in the cited text: `10` is not found in `2010` or in `10.5`. Years from 1900 to 2100 and single digits without a unit are not checked.
+
+Some words mean different powers in different languages: `billion` is 10⁹ in English but 10¹² in French and German, and Spanish `billón` is 10¹². In the script the show's `language` decides. In the cited text the source language is unknown, so the English value and the show's are both accepted; a word that exists in only one of the six languages (`millones`, `Milliarden`, `trilhões`) is unambiguous.
 
 Units are compared too:
 
 - A percentage needs a percentage in the cited text: `10%` is not supported by "a 10 billion deal".
-- A figure with a scale needs the same value: `3.8 million` is supported by "3,800,000" or "3.8m", not by "3.8 points" or "3,800".
-- A plain number is supported by the same value, or by the same number with a unit. The unit words above are English, so a script that says "10 por ciento" or "5 millones" is checked as `10` and `5`, and is found in "10%" or "5 million".
+- A figure with a scale needs the same value: `3.8 million` is supported by "3,800,000", "3.8m" or "3,8 millones", not by "3.8 points" or "3,800".
+- A plain number is supported by the same value, or by the same number with a unit the check does not know.
 
 The day of the edition's own date is not checked the first time the first block says it (`Thursday, 24 December`). Any other date is.
 
