@@ -164,12 +164,20 @@ SHOW_KEYS: dict[str, set[str] | None] = {
         "price_per_million_chars",
     },
 }
+TOPIC_KEYS = {"weight", "quota", "keywords"}
+SCORING_LIST_KEYS = {"penalties": {"words", "factor"}, "families": {"name", "words", "max"}}
 # Keys a published version accepted and a later one no longer uses, as
 # "section.key": "why". doctor explains them instead of calling them typos.
 # Nothing has been published yet, so it is empty.
 RETIRED_KEYS: dict[str, str] = {}
 SOURCE_KEYS = {"id", "name", "url", "topic", "weight", "enabled", "exclude", "url_exclude"}
 PROJECT_KEYS = {"id", "name", "repo", "topic", "weight", "enabled", "stable_only", "max_age_days"}
+
+# The only forms edge-tts accepts, with an example of each.
+EDGE_HOST_FORMS = {
+    "rate": (re.compile(r"[+-]\d+%"), "+5%"),
+    "pitch": (re.compile(r"[+-]\d+Hz"), "-2Hz"),
+}
 
 
 class ConfigError(ValueError):
@@ -275,6 +283,17 @@ def unknown_keys(show_data: dict[str, Any], sources_data: dict[str, Any]) -> lis
             if allowed is None or not isinstance(entry, dict):
                 continue
             found += [f"show.yaml: `{key}.{name}`" for name in entry if name not in allowed]
+    topics = show_data.get("topics")
+    for topic, entry in topics.items() if isinstance(topics, dict) else ():
+        if isinstance(entry, dict):
+            found += [f"show.yaml: `topics.{topic}.{name}`" for name in entry if name not in TOPIC_KEYS]
+    scoring = show_data.get("scoring")
+    for section, allowed in SCORING_LIST_KEYS.items() if isinstance(scoring, dict) else ():
+        for entry in scoring.get(section) or []:
+            if isinstance(entry, dict):
+                found += [
+                    f"show.yaml: `scoring.{section}.{name}`" for name in entry if name not in allowed
+                ]
     for section, allowed in (("sources", SOURCE_KEYS), ("projects", PROJECT_KEYS)):
         for entry in sources_data.get(section) or []:
             if isinstance(entry, dict):
@@ -496,6 +515,14 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
         raise ConfigError(
             "audio.provider: use `edge`, `openai`, `elevenlabs`, `gemini` or `command`"
         )
+    if provider == "edge":
+        for index, host in enumerate(hosts, 1):
+            for key, (form, example) in EDGE_HOST_FORMS.items():
+                if host[key] and not form.fullmatch(host[key]):
+                    raise ConfigError(
+                        f"hosts[{index}].{key}: Edge needs a sign and a whole number, "
+                        f"such as `{example}`, got {host[key]!r}"
+                    )
     defaults = TTS_DEFAULTS[provider]
     model = _as_str(audio_raw.get("model"), "audio.model", defaults["model"]).strip()
     api_key_env = _as_str(
@@ -516,6 +543,8 @@ def validate_show(data: dict[str, Any]) -> dict[str, Any]:
                 '["say", "-v", "{voice}", "-o", "{out}", "{text}"]'
             )
         command = [str(part) for part in command]
+        if not any("{out}" in part for part in command):
+            raise ConfigError("audio.command: must contain `{out}`, the file the command writes to")
     else:
         command = []
     price = audio_raw.get("price_per_million_chars")

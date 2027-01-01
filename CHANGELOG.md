@@ -13,6 +13,7 @@ Notable changes to Agent Podcast. Versions follow [Semantic Versioning](https://
 - `audio.replacements` no longer changes parts of other words (`US` inside `USB`), and one replacement no longer alters the result of another. (#68)
 - The figure check understands `trillion`, `tn`, `T` and `B`, so `$57B` is no longer compared as a plain 57. (#67)
 - `render --out` rejects unsupported file extensions before synthesising speech. (#75)
+- `doctor` reports more mistakes before the first episode: unknown keys inside `topics`, `penalties` and `families`, a `command` that is not installed or has no `{out}`, a `rate` or `pitch` that Edge rejects, and GitHub projects that do not respond. (#69)
 - `collect` uses the order in `sources.yaml` for repeated links and tied scores, so a slower feed no longer changes the selection. (#62)
 - Story filters now respect word boundaries in Cyrillic, Greek and Polish while still matching keywords alongside Chinese, Japanese, Korean and Thai text. (#65)
 - `check` reports every line inside a block that would not be spoken, instead of approving the script without it. Labels in bold, in a list, with a space before the colon or with a full-width colon are read. (#60)

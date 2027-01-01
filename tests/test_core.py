@@ -221,6 +221,44 @@ def test_unknown_keys_are_reported():
     ]
 
 
+def test_unknown_keys_are_reported_below_the_first_level():
+    scoring = {
+        "penalties": [{"words": ["ad"], "factor": 0.1}, {"word": ["deal"], "factor": 0.2}],
+        "families": [{"name": "ai", "words": ["ai"], "maximum": 1}],
+    }
+    topics = {"news": {"weight": 1, "quota": 2, "keywords": []}, "tech": {"keyword": ["chip"]}}
+    assert core.unknown_keys({"topics": topics, "scoring": scoring}, {}) == [
+        "show.yaml: `scoring.families.maximum`",
+        "show.yaml: `scoring.penalties.word`",
+        "show.yaml: `topics.tech.keyword`",
+    ]
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [("rate", "5%"), ("rate", "+5.5%"), ("rate", "fast"), ("pitch", "2Hz"), ("pitch", "+2")],
+)
+def test_edge_rate_and_pitch_need_the_form_edge_accepts(key, value):
+    hosts = [{"name": "Ana", "voice": "v"}, {"name": "Bo", "voice": "v", key: value}]
+    with pytest.raises(core.ConfigError, match=rf"hosts\[2\]\.{key}"):
+        make_show(hosts=hosts)
+    # The hosted providers read a rate without a sign, and a command gets neither.
+    openai = make_show(hosts=hosts, audio={"provider": "openai"})
+    assert openai["hosts"][1][key] == value
+
+
+def test_edge_accepts_signed_or_empty_rate_and_pitch():
+    host = {"name": "Ana", "voice": "v"}
+    for rate, pitch in (("+5%", "-2Hz"), ("-10%", "+0Hz"), ("", "")):
+        show = make_show(hosts=[{**host, "rate": rate, "pitch": pitch}])
+        assert (show["hosts"][0]["rate"], show["hosts"][0]["pitch"]) == (rate, pitch)
+
+
+def test_a_command_provider_needs_the_out_placeholder():
+    with pytest.raises(core.ConfigError, match=r"audio\.command.*\{out\}"):
+        make_show(audio={"provider": "command", "command": ["say", "{text}"]})
+
+
 @pytest.mark.parametrize(
     "scoring, match",
     [
@@ -1062,6 +1100,39 @@ def test_doctor_reports_a_broken_ledger_and_goes_on(home, capsys):
     assert str(path) in out
     assert "MB free" in out
     assert "problem(s) found" in out
+
+
+def test_doctor_reports_a_command_provider_that_is_not_installed(home, capsys):
+    path = home / "config" / "show.yaml"
+    path.write_text(path.read_text().replace('["ffmpeg"', '["no-such-tts-binary"'), encoding="utf-8")
+    assert agentpodcast.main(["doctor", "--home", str(home), "--no-probe"]) == 1
+    out = capsys.readouterr().out
+    assert "no-such-tts-binary" in out
+    assert "1 problem(s) found" in out
+
+
+def test_doctor_probes_projects_like_feeds(home, capsys, monkeypatch):
+    (home / "config" / "sources.yaml").write_text(
+        "sources:\n"
+        "  - {id: example, url: https://example.com/feed.xml, topic: news}\n"
+        "projects:\n"
+        "  - {id: typo, repo: owner/no-such-repo, topic: news}\n"
+        "  - {id: paused, repo: owner/paused, topic: news, enabled: false}\n",
+        encoding="utf-8",
+    )
+    down = {"https://github.com/owner/no-such-repo/releases.atom"}
+    monkeypatch.setattr(
+        agentpodcast, "probe_feed", lambda url: (False, "HTTP Error 404") if url in down else (True, "3 entries")
+    )
+    # One dead source is a warning; all of them is a problem, as in collect.
+    assert agentpodcast.main(["doctor", "--home", str(home)]) == 0
+    out = capsys.readouterr().out
+    assert "typo · HTTP Error 404" in out and "example · 3 entries" in out
+    assert "paused" not in out
+
+    down.add("https://example.com/feed.xml")
+    assert agentpodcast.main(["doctor", "--home", str(home)]) == 1
+    assert "no source responded" in capsys.readouterr().out
 
 
 # --------------------------------------------------------------------------- #

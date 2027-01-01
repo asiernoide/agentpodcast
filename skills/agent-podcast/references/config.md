@@ -54,8 +54,8 @@ One to three hosts. Each one has:
 |---|---|---|---|
 | `name` | one word | required | Becomes the script label (`JOSÉ:`, `小林:`). Use up to 24 characters, starting with a letter from any alphabet. Subsequent characters may be letters, combining marks, digits, `-` or `_`. Names and their capitalized script labels must be unique after NFC normalization and case folding (for example, Aydın and Aydin both produce AYDIN). |
 | `voice` | string | required | Provider voice: an Edge `ShortName` such as `en-GB-SoniaNeural`, an OpenAI or Gemini voice name, an ElevenLabs voice ID, or whatever your `command` expects. |
-| `rate` | string | `+0%` | Speaking rate, e.g. `-5%` or `+8%`. Edge uses it directly; OpenAI and ElevenLabs get it as speed. |
-| `pitch` | string | `+0Hz` | Edge only, e.g. `-12Hz`. |
+| `rate` | string | `+0%` | Speaking rate, e.g. `-5%` or `+8%`. Edge uses it directly and needs the sign and a whole number; OpenAI and ElevenLabs get it as speed. |
+| `pitch` | string | `+0Hz` | Edge only, e.g. `-12Hz`, also with a sign. |
 | `brief` | string | empty | One line of character notes for the writer. |
 
 A single host is valid: delete the second block. With one host, `check` does not warn about lines in a row.
@@ -194,7 +194,7 @@ sources:
 
 ### `projects`
 
-GitHub releases are collected from `https://github.com/<repo>/releases.atom`.
+GitHub releases are collected from `https://github.com/<repo>/releases.atom`. `doctor` checks that it responds, as it does for a feed.
 
 ```yaml
 projects:

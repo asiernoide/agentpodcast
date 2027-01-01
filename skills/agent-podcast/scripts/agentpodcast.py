@@ -261,7 +261,12 @@ def command_doctor(args: argparse.Namespace) -> int:
             fail("edge-tts is not installed (pip install edge-tts)")
             failures += 1
     elif provider == "command":
-        ok(f"custom TTS command · {show['audio']['command'][0]}")
+        executable = show["audio"]["command"][0]
+        if shutil.which(executable):
+            ok(f"custom TTS command · {executable}")
+        else:
+            fail(f"custom TTS command not found: {executable}")
+            failures += 1
     else:
         env_name = show["audio"]["api_key_env"]
         if os.environ.get(env_name, "").strip():
@@ -305,18 +310,20 @@ def command_doctor(args: argparse.Namespace) -> int:
         fail(f"only {free:.0f} MB free; an episode needs a few dozen MB")
         failures += 1
 
-    if not args.no_probe and enabled:
+    feeds = [(source["id"], source["url"]) for source in enabled]
+    feeds += [(project["id"], GITHUB_RELEASES.format(repo=project["repo"])) for project in projects]
+    if not args.no_probe and feeds:
         # One dead feed is normal and does not stop an edition; all of them is a problem.
         down = 0
-        for source in enabled:
-            good, detail = probe_feed(source["url"])
+        for feed_id, url in feeds:
+            good, detail = probe_feed(url)
             if good:
-                ok(f"{source['id']} · {detail}")
+                ok(f"{feed_id} · {detail}")
             else:
-                warn(f"{source['id']} · {detail}")
+                warn(f"{feed_id} · {detail}")
                 down += 1
-        if down == len(enabled):
-            fail("no feed responded; check the network or the URLs")
+        if down == len(feeds):
+            fail("no source responded; check the network or the URLs")
             failures += 1
 
     say("")
