@@ -977,16 +977,47 @@ def test_figure_supported_reads_multilingual_units():
 def test_a_scale_word_means_its_own_language():
     # English billion is 10^9; French and German billion are 10^12.
     assert core.figure_supported("1", " Billion", "Das Projekt kostet 1.000 Milliarden Euro.", language="de")
+    assert not core.figure_supported("1", " Billion", "It is worth $1 billion.", language="de")
     assert not core.figure_supported("1", " Billion", "It is worth $1 trillion.", language="en")
     assert core.figure_supported("1", " billion", "It is worth $1 billion.", language="en")
     # An unambiguous word from another language is still read in the script.
     assert core.figure_supported("57", " Milliarden", "It is worth $57 billion.", language="en")
-    # In cited text the English power and the show's are both accepted.
     assert core.figure_supported("1", " Milliarde", "It is worth 1 billion dollars.", language="de")
     # Brazilian and European Portuguese have different words for 10^12.
     assert core.figure_supported("57", " trilhões", "It is worth $57 trillion.", language="pt")
     assert core.figure_supported("57", " biliões", "It is worth $57 trillion.", language="pt-PT")
     assert not core.figure_supported("57", " trilhões", "It is worth $57 billion.", language="pt")
+
+
+@pytest.mark.parametrize(
+    ("language", "wrong", "right"),
+    [
+        ("es", " billones", " mil millones"),
+        ("fr", " billions", " milliards"),
+        ("de", " Billionen", " Milliarden"),
+        ("it", " mila miliardi", " miliardi"),
+        ("pt", " trilhões", " bilhões"),
+        ("pt-PT", " biliões", " mil milhões"),
+    ],
+)
+def test_english_billion_translated_as_ten_to_the_twelfth_is_not_supported(language, wrong, right):
+    cited = "The company is worth $57 billion."
+    assert not core.figure_supported("57", wrong, cited, language=language)
+    assert core.figure_supported("57", right, cited, language=language)
+
+
+def test_billion_in_cited_text_is_always_the_english_one():
+    # The language of the source is unknown. Missing a wrong translation is worse than
+    # a warning on a German or French source that says "1 Billion" in the singular.
+    assert not core.figure_supported("1", " Billion", "Es kostet 1 Billion Euro.", language="de")
+    assert core.figure_supported("2", " Billionen", "Es kostet 2 Billionen Euro.", language="de")
+    assert core.figure_supported("2", " billions", "Cela coûte 2 billions d'euros.", language="fr")
+
+
+def test_check_warns_about_a_mistranslated_billion():
+    text = script("## 01 · Hello\nANA: Die Firma ist 57 Billionen Dollar wert.\nBO: Ja.\n[Sources: 1]\n")
+    report = core.validate_script(text, make_show(show={"language": "de"}), sources_map("It is worth $57 billion."))
+    assert any("57 Billionen" in warning for warning in report["warnings"])
 
 
 def test_the_script_language_decides_the_scale():
