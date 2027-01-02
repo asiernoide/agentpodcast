@@ -1992,35 +1992,28 @@ def _figure_locale(language: str | None) -> str:
     return base if base in _FIGURE_SCALES else "en"
 
 
-def _unit_meaning(unit: str | None, language: str | None, corpus: bool) -> tuple[str, tuple[float, ...]]:
-    """What a unit means: `("percent", ())`, `("scale", multipliers)` or `("plain", ())`.
+def _unit_meaning(unit: str | None, language: str | None) -> tuple[str, float]:
+    """What a unit means, as (kind, multiplier): `percent`, `scale` or `plain`.
 
-    A scale word may exist in several languages with different powers (`billion`). In
-    the script the show's language decides; an unambiguous word from another language
-    is still read. In cited text the English power and the show's are both accepted,
-    since the language of the source is unknown.
+    A scale word may exist in several languages with different powers (`billion`): the
+    given language decides, and English if it does not have the word. A word with one
+    meaning is read whatever the language.
     """
     word = _unit_word(unit)
     if not word:
-        return "plain", ()
+        return "plain", 1.0
     if word in _PERCENT_WORDS:
-        return "percent", ()
+        return "percent", 1.0
     abbreviation = _ABBREVIATION_MULTIPLIERS.get(word)
     if abbreviation is not None:
-        return "scale", (abbreviation,)
+        return "scale", abbreviation
     meanings = _UNIT_INDEX.get(word)
     if meanings is None:
-        return "plain", ()
-    values = set(meanings.values())
-    locale = _figure_locale(language)
-    if len(values) > 1:
-        if corpus:
-            values = {exponent for place, exponent in meanings.items() if place in {locale, "en"}}
-        elif locale in meanings:
-            values = {meanings[locale]}
-        elif "en" in meanings:
-            values = {meanings["en"]}
-    return "scale", tuple(sorted(10.0**exponent for exponent in values))
+        return "plain", 1.0
+    exponent = meanings.get(_figure_locale(language), meanings.get("en"))
+    if exponent is None:
+        exponent = next(iter(meanings.values()))
+    return "scale", 10.0**exponent
 
 
 def _parse_number(token: str) -> float | None:
@@ -2057,10 +2050,7 @@ def _parse_numeric(token: str, unit: str | None, language: str | None = "en") ->
     written = _parse_number(token)
     if written is None:
         return None
-    kind, multipliers = _unit_meaning(unit, language, corpus=False)
-    if kind == "scale" and multipliers:
-        return written * multipliers[0]
-    return written
+    return written * _unit_meaning(unit, language)[1]
 
 
 def extract_figures(text: str) -> list[tuple[str, str | None]]:
@@ -2077,24 +2067,16 @@ def extract_figures(text: str) -> list[tuple[str, str | None]]:
     return figures
 
 
-def _figure(
-    token: str, unit: str | None, language: str | None = "en", corpus: bool = False
-) -> list[tuple[str, float, float]]:
-    """The readings of one figure as (kind, value, number as written).
+def _figure(token: str, unit: str | None, language: str | None = "en") -> tuple[str, float, float] | None:
+    """(kind, value, number as written) for a figure.
 
-    kind is `percent`, `scaled` (thousand/million/billion...) or `plain`. A word can
-    have several readings in cited text (`billion` is 10^9 in English, 10^12 in French
-    and German), so every accepted value is returned.
+    kind is `percent`, `scale` (thousand/million/billion...) or `plain`.
     """
     written = _parse_number(token)
     if written is None:
-        return []
-    kind, multipliers = _unit_meaning(unit, language, corpus)
-    if kind == "percent":
-        return [("percent", written, written)]
-    if kind == "scale":
-        return [("scaled", written * multiplier, written) for multiplier in multipliers]
-    return [("plain", written, written)]
+        return None
+    kind, multiplier = _unit_meaning(unit, language)
+    return kind, written * multiplier, written
 
 
 def _same(left: float, right: float) -> bool:
@@ -2106,7 +2088,7 @@ def _supported(claim: tuple[str, float, float], found: tuple[str, float, float])
     found_kind, found_value, found_written = found
     if kind == "percent":
         return found_kind == "percent" and _same(found_value, value)
-    if kind == "scaled":
+    if kind == "scale":
         return found_kind != "percent" and _same(found_value, value)
     return (found_kind != "percent" and _same(found_value, value)) or _same(found_written, value)
 
@@ -2124,18 +2106,20 @@ def figure_supported(token: str, unit: str | None, corpus: str, language: str | 
     - A plain number matches the same value, or a number written the same way with a
       unit, because the script may say the unit in a way the check does not know.
 
-    `language` is the show language, used to read words that mean different powers in
-    different languages (`billion`). In the corpus, English and the show's language
-    are both accepted for such a word.
+    `language` is the show language. It decides what an ambiguous word (`billion`) means
+    in the script. In the corpus that word is always the English one: the language of a
+    source is unknown, and accepting both would hide the mistake this check is for,
+    "57 billion" translated as "57 Billionen".
     """
-    claims = _figure(token, unit, language)
-    if not claims:
+    claim = _figure(token, unit, language)
+    if claim is None:
         return False
     for match in FIGURE_RE.finditer(corpus):
-        found = _figure(match.group("num"), match.group("unit"), language, corpus=True)
-        if any(_supported(claim, reading) for claim in claims for reading in found):
+        found = _figure(match.group("num"), match.group("unit"), "en")
+        if found is not None and _supported(claim, found):
             return True
     return False
+
 
 def edition_day(edition: Any) -> str:
     """The day of the month of an edition named after its date (`2026-12-24`), or ""."""
